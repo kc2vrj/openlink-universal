@@ -388,7 +388,7 @@ impl Daemon {
     /// Re-read the configuration file and apply it.
     pub async fn reload(self: &Arc<Self>) -> std::result::Result<Report, String> {
         let path = self.path.clone().ok_or("no configuration file")?;
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+        let text = blocking_io(|| std::fs::read_to_string(&path)).map_err(|e| format!("reading {}: {e}", path.display()))?;
         self.apply(&text, false).await
     }
 
