@@ -1,0 +1,227 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.fb39104c78a1fad3cfb73b54d3385fd12170aed5.001.1",
+   "type": "Feature",
+   "geometry": null,
+   "properties": {
+    "@id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.fb39104c78a1fad3cfb73b54d3385fd12170aed5.001.1",
+    "@type": "wx:Alert",
+    "id": "urn:oid:2.49.0.1.840.0.fb39104c78a1fad3cfb73b54d3385fd12170aed5.001.1",
+    "areaDesc": "Mason, WA",
+    "geocode": {
+     "SAME": [
+      "053045"
+     ],
+     "UGC": [
+      "WAC045"
+     ]
+    },
+    "affectedZones": [
+     "https://api.weather.gov/zones/county/WAC045"
+    ],
+    "references": [],
+    "sent": "2026-12-09T11:23:00-08:00",
+    "effective": "2026-12-09T11:23:00-08:00",
+    "onset": "2026-12-09T15:26:00-08:00",
+    "expires": "2026-12-09T19:30:00-08:00",
+    "ends": "2026-12-11T21:00:00-08:00",
+    "status": "Actual",
+    "messageType": "Alert",
+    "category": "Met",
+    "severity": "Severe",
+    "certainty": "Likely",
+    "urgency": "Expected",
+    "event": "Flood Warning",
+    "sender": "w-nws.webmaster@noaa.gov",
+    "senderName": "NWS Seattle WA",
+    "headline": "Flood Warning issued December 9 at 11:23AM PST until December 11 at 9:00PM PST by NWS Seattle WA",
+    "description": "...The National Weather Service in Seattle has issued a Flood Warning\nfor the following rivers in Washington...\n\nSkokomish River At Potlatch affecting Mason County.\n\n.Heavy rainfall over the Olympic Peninsula has caused the Skokomish\nRiver to rise rapidly. While rain will briefly cease overnight,\nanother round of rain Thursday will likely keep the river in flood\nstage into Friday.\n\n* WHAT...Minor flooding is forecast.\n\n* WHERE...Skokomish River at Potlatch.\n\n* WHEN...From this afternoon to Friday evening.\n\n* IMPACTS...At 16.5 feet, the Skokomish River will cause widespread\nflooding of pasture lands, with water flowing quickly over West\nBourgault Road and Skokomish Valley Road.\n\n* ADDITIONAL DETAILS...\n- At 10:30 AM PST Wednesday the stage was 16.0 feet.\n- Forecast...The river will rise above food stage this afternoon.\nThe river will oscillate above flood stage with a maximum value\nof 17.3 feet late tomorrow evening. It will fall below flood\nstage early Friday afternoon.\n- http://www.weather.gov/safety/flood",
+    "instruction": "Turn around, don't drown when encountering flooded roads. Most flood\ndeaths occur in vehicles.\n\nMotorists should not attempt to drive around barricades or drive cars\nthrough flooded areas.\n\nAdditional information is available at www.weather.gov.\n\nThe next statement will be issued this evening at 730 PM PST.",
+    "response": "Avoid",
+    "note": null,
+    "parameters": {
+     "NWSheadline": [
+      "FLOOD WARNING IN EFFECT FROM THIS AFTERNOON TO FRIDAY EVENING"
+     ],
+     "VTEC": [
+      "/O.NEW.KSEW.FL.W.0041.261209T2326Z-261212T0500Z/"
+     ]
+    },
+    "scope": "Public",
+    "code": "IPAWSv1.0",
+    "language": "en-US",
+    "web": "http://www.weather.gov",
+    "eventCode": {
+     "SAME": [
+      "FLW"
+     ],
+     "NationalWeatherService": [
+      "FLW"
+     ]
+    }
+   }
+  },
+  {
+   "id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.ec436c385f627654e110c202f36dd70373e7e374.001.1",
+   "type": "Feature",
+   "geometry": null,
+   "properties": {
+    "@id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.ec436c385f627654e110c202f36dd70373e7e374.001.1",
+    "@type": "wx:Alert",
+    "id": "urn:oid:2.49.0.1.840.0.ec436c385f627654e110c202f36dd70373e7e374.001.1",
+    "areaDesc": "Capay Hills of Yolo County and Vaca Hills of Solano County; Western Yolo County Including Capay Valley and Interstate 505; Central Yolo and Northeast Solano Counties Including Woodland and Davis; Sacramento Metro and Western El Dorado and Amador Counties; Central Solano County Including Fairfield and Vacaville; Southwestern Solano County Including Vallejo; Sacramento County Delta; San Joaquin County Delta; Central San Joaquin County Including Stockton Metro; Tracy Triangle Below 1000 ft; Northeastern San Joaquin Valley Below 1000 ft; Western Stanislaus County Below 1000 ft Including Interstate 5; Central Stanislaus County Including Modesto Metro",
+    "geocode": {
+     "SAME": [
+      "006113",
+      "006095",
+      "006067",
+      "006005",
+      "006017",
+      "006061",
+      "006077",
+      "006099",
+      "006009",
+      "006109"
+     ],
+     "UGC": [
+      "CAZ151",
+      "CAZ152",
+      "CAZ153",
+      "CAZ154",
+      "CAZ155",
+      "CAZ156",
+      "CAZ157",
+      "CAZ158",
+      "CAZ159",
+      "CAZ160",
+      "CAZ161",
+      "CAZ163",
+      "CAZ164"
+     ]
+    },
+    "affectedZones": [
+     "https://api.weather.gov/zones/forecast/CAZ151",
+     "https://api.weather.gov/zones/forecast/CAZ152",
+     "https://api.weather.gov/zones/forecast/CAZ153",
+     "https://api.weather.gov/zones/forecast/CAZ154",
+     "https://api.weather.gov/zones/forecast/CAZ155",
+     "https://api.weather.gov/zones/forecast/CAZ156",
+     "https://api.weather.gov/zones/forecast/CAZ157",
+     "https://api.weather.gov/zones/forecast/CAZ158",
+     "https://api.weather.gov/zones/forecast/CAZ159",
+     "https://api.weather.gov/zones/forecast/CAZ160",
+     "https://api.weather.gov/zones/forecast/CAZ161",
+     "https://api.weather.gov/zones/forecast/CAZ163",
+     "https://api.weather.gov/zones/forecast/CAZ164"
+    ],
+    "references": [],
+    "sent": "2026-12-09T12:41:00-08:00",
+    "effective": "2026-12-09T12:41:00-08:00",
+    "onset": "2026-12-10T00:00:00-08:00",
+    "expires": "2026-12-10T12:00:00-08:00",
+    "ends": "2026-12-10T12:00:00-08:00",
+    "status": "Actual",
+    "messageType": "Alert",
+    "category": "Met",
+    "severity": "Moderate",
+    "certainty": "Likely",
+    "urgency": "Expected",
+    "event": "Dense Fog Advisory",
+    "sender": "w-nws.webmaster@noaa.gov",
+    "senderName": "NWS Sacramento CA",
+    "headline": "Dense Fog Advisory issued December 9 at 12:41PM PST until December 10 at 12:00PM PST by NWS Sacramento CA",
+    "description": "* WHAT...Visibility one quarter mile or less in dense fog.\n\n* WHERE...Portions of the Delta and Carquinez Strait, southern\nSacramento Valley, and northern San Joaquin Valley.\n\n* WHEN...From midnight tonight to noon PST Thursday.\n\n* IMPACTS...Low visibility could make driving conditions hazardous.",
+    "instruction": "If driving, slow down, use your headlights, and leave plenty of\ndistance ahead of you.",
+    "response": "Execute",
+    "note": null,
+    "parameters": {
+     "NWSheadline": [
+      "DENSE FOG ADVISORY IN EFFECT FROM MIDNIGHT TONIGHT TO NOON PST THURSDAY"
+     ],
+     "VTEC": [
+      "/O.NEW.KSTO.FG.Y.0033.261210T0800Z-261210T2000Z/"
+     ]
+    },
+    "scope": "Public",
+    "code": "IPAWSv1.0",
+    "language": "en-US",
+    "web": "http://www.weather.gov",
+    "eventCode": {
+     "SAME": [
+      "NWS"
+     ],
+     "NationalWeatherService": [
+      "FGY"
+     ]
+    }
+   }
+  },
+  {
+   "id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.221619f4b232f244066e83ba4bbc7b8e75228420.001.1",
+   "type": "Feature",
+   "geometry": null,
+   "properties": {
+    "@id": "https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.221619f4b232f244066e83ba4bbc7b8e75228420.001.1",
+    "@type": "wx:Alert",
+    "id": "urn:oid:2.49.0.1.840.0.221619f4b232f244066e83ba4bbc7b8e75228420.001.1",
+    "areaDesc": "Coastal Waters from Eastport, ME to Schoodic Point, ME out 25 NM; Coastal Waters from Schoodic Point, ME to Stonington, ME out 25 NM",
+    "geocode": {
+     "SAME": [
+      "073050",
+      "073051"
+     ],
+     "UGC": [
+      "ANZ050",
+      "ANZ051"
+     ]
+    },
+    "affectedZones": [
+     "https://api.weather.gov/zones/forecast/ANZ050",
+     "https://api.weather.gov/zones/forecast/ANZ051"
+    ],
+    "references": [],
+    "sent": "2026-12-09T16:13:00-05:00",
+    "effective": "2026-12-09T16:13:00-05:00",
+    "onset": "2026-12-09T16:13:00-05:00",
+    "expires": "2026-12-09T20:00:00-05:00",
+    "ends": "2026-12-09T20:00:00-05:00",
+    "status": "Actual",
+    "messageType": "Alert",
+    "category": "Met",
+    "severity": "Minor",
+    "certainty": "Likely",
+    "urgency": "Expected",
+    "event": "Small Craft Advisory",
+    "sender": "w-nws.webmaster@noaa.gov",
+    "senderName": "NWS Caribou ME",
+    "headline": "Small Craft Advisory issued December 9 at 4:13PM EST until December 9 at 8:00PM EST by NWS Caribou ME",
+    "description": "* WHAT...Northwest winds 10 to 20 kt with gusts up to 25 kt.\n\n* WHERE...Coastal Waters from Eastport, ME to Schoodic Point, ME\nout 25 NM and Coastal Waters from Schoodic Point, ME to\nStonington, ME out 25 NM.\n\n* WHEN...Until 8 PM EST this evening.\n\n* IMPACTS...Conditions will be hazardous to small craft.",
+    "instruction": "Inexperienced mariners, especially those operating smaller\nvessels, should avoid navigating in hazardous conditions.",
+    "response": "Avoid",
+    "note": null,
+    "parameters": {
+     "NWSheadline": [
+      "SMALL CRAFT ADVISORY IN EFFECT UNTIL 8 PM EST THIS EVENING"
+     ],
+     "VTEC": [
+      "/O.NEW.KCAR.SC.Y.0097.261209T2113Z-261210T0100Z/"
+     ]
+    },
+    "scope": "Public",
+    "code": "IPAWSv1.0",
+    "language": "en-US",
+    "web": "http://www.weather.gov",
+    "eventCode": {
+     "SAME": [
+      "NWS"
+     ],
+     "NationalWeatherService": [
+      "SCY"
+     ]
+    }
+   }
+  }
+ ]
+}

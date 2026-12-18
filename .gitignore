@@ -1,0 +1,16 @@
+/target/
+**/node_modules/
+/dashboard/dist/
+*.db
+*.db-journal
+*.sqlite
+/configs/local/
+*.secret
+.env
+/third_party/src/
+__pycache__/
+*.pyc
+
+# Kept outside the repository
+AGENTS.md
+biuld.txt

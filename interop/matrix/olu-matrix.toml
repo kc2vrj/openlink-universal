@@ -1,0 +1,69 @@
+# OLU for the cross-mode matrix test (interop/matrix/matrix.sh): one cross bridge joining every
+# mode, each through an independent peer. Placeholders are filled in by the script.
+version = 1
+
+[api]
+listen = "127.0.0.1:18092"
+
+[codecs]
+tcd_library = "@TCD@"
+
+[[system]]
+name = "U1"
+mode = "usrp"
+listen = "127.0.0.1:34491"
+remote = "127.0.0.1:32491"
+
+# DMR: DMRGateway (with MMDVMHost D) logs in here.
+[[system]]
+name = "HB"
+mode = "master"
+listen = "127.0.0.1:62120"
+passphrase = "olurptr"
+
+# NXDN: NXDNGateway (MMDVMHost N), TG 10200.
+[[system]]
+name = "NXR"
+mode = "nxdn-reflector"
+listen = "127.0.0.1:41410"
+tg = 10200
+
+# YSF: YSFGateway (MMDVMHost Y).
+[[system]]
+name = "YR"
+mode = "ysf-reflector"
+listen = "127.0.0.1:42120"
+reflector_name = "OLU"
+
+# P25: P25Gateway (MMDVMHost P), TG 10200.
+[[system]]
+name = "PR"
+mode = "p25-reflector"
+listen = "127.0.0.1:41020"
+tg = 10200
+
+# D-STAR and M17: OLU links to urfd's modules C (DExtra) and A (M17).
+[[system]]
+name = "XUP"
+mode = "dstar-client"
+protocol = "dextra"
+listen = "127.0.0.1:30112"
+reflector = "127.0.0.1:31001"
+callsign = "N0OLU"
+own_module = "B"
+module = "C"
+
+[[system]]
+name = "MUP"
+mode = "m17-client"
+listen = "127.0.0.1:17201"
+reflector = "127.0.0.1:17100"
+callsign = "N0OLU"
+module = "A"
+
+[[cross_bridge]]
+name = "M"
+members = ["U1", "HB:2:9", "NXR", "YR", "PR", "XUP:C", "MUP:A"]
+radio_id = 3100001
+nxdn_id = 4321
+callsign = "N0OLU"

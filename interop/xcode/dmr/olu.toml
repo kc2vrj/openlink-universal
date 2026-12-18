@@ -1,0 +1,36 @@
+# OLU side of the cross-mode DMR test: a USRP system U1, OLU's own master HB (a test repeater
+# logs in), and a peer link HBUP to HBlink3's MASTER-X, joined on TS1 TG9 by one cross bridge.
+# AMBE+2 comes from the tcd provider (@TCD@). Loopback only.
+version = 1
+
+[api]
+listen = "127.0.0.1:18086"
+
+[codecs]
+tcd_library = "@TCD@"
+
+[[system]]
+name = "U1"
+mode = "usrp"
+listen = "127.0.0.1:34431"
+remote = "127.0.0.1:32431"
+
+[[system]]
+name = "HB"
+mode = "master"
+listen = "127.0.0.1:62110"
+passphrase = "oluxcode"
+
+[[system]]
+name = "HBUP"
+mode = "peer"
+listen = "127.0.0.1:62111"
+master = "127.0.0.1:62210"
+radio_id = 312000211
+passphrase = "hbxcode"
+info = { callsign = "OLU", location = "loopback" }
+
+[[cross_bridge]]
+name = "Q"
+members = ["U1", "HB:1:9", "HBUP:1:9"]
+radio_id = 3100001

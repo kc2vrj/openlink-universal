@@ -1,0 +1,33 @@
+# OLU side of the cross-mode (M17 <-> analog) test: a client link UP to urfd module C, OLU's own
+# M17 reflector REF (module A), and a USRP system U1 for a test station, all on one cross bridge.
+# REF:A and UP:C hear each other directly; U1 hears both through the Codec2 transcoder.
+version = 1
+
+[api]
+listen = "127.0.0.1:18082"
+
+[[system]]
+name = "REF"
+mode = "m17-reflector"
+listen = "127.0.0.1:17200"
+callsign = "M17-OLU"
+modules = "A"
+
+[[system]]
+name = "UP"
+mode = "m17-client"
+listen = "127.0.0.1:17201"
+reflector = "127.0.0.1:17100"
+callsign = "N0OLU"
+module = "C"
+
+[[system]]
+name = "U1"
+mode = "usrp"
+listen = "127.0.0.1:34401"
+remote = "127.0.0.1:32401"
+
+[[cross_bridge]]
+name = "X"
+members = ["UP:C", "REF:A", "U1"]
+callsign = "N0OLU"

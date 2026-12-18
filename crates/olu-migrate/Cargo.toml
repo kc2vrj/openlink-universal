@@ -1,0 +1,13 @@
+[package]
+name = "olu-migrate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Import HBLink3 hblink.cfg and rules.py into OpenLink Universal configuration"
+
+[dependencies]
+olu-config.workspace = true
+olu-router.workspace = true
+thiserror.workspace = true

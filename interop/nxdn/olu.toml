@@ -1,0 +1,24 @@
+# OLU side of the NXDN interop test: reflector NXR (TG 10200) for NXDNGateway, and a client link
+# NXU to NXDNParrot (TG 10), bridged together. Loopback only.
+version = 1
+
+[api]
+listen = "127.0.0.1:18084"
+
+[[system]]
+name = "NXR"
+mode = "nxdn-reflector"
+listen = "127.0.0.1:41400"
+tg = 10200
+
+[[system]]
+name = "NXU"
+mode = "nxdn-client"
+listen = "127.0.0.1:41401"
+reflector = "127.0.0.1:42021"
+callsign = "N0OLU"
+tg = 10
+
+[[nxdn_bridge]]
+name = "NXR-PARROT"
+members = ["NXR", "NXU"]

@@ -1,0 +1,29 @@
+[package]
+name = "olu-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "OpenLink Universal terminal console (over the olud management API)"
+
+[[bin]]
+name = "olu-tui"
+path = "src/main.rs"
+
+[dependencies]
+ratatui.workspace = true
+ureq.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+clap = { workspace = true, features = ["env"] }
+rpassword = "7"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+olud = { path = "../olud" }
+olu-config.workspace = true
+tokio.workspace = true

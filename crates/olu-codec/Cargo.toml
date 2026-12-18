@@ -1,0 +1,19 @@
+[package]
+name = "olu-codec"
+description = "Voice codecs and codec providers for OpenLink Universal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+libloading = "0.8"
+serde.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+serde_json.workspace = true

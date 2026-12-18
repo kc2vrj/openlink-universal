@@ -1,0 +1,54 @@
+version = 1
+[global]
+ping_time_secs = 2
+max_missed = 3
+[api]
+listen = "127.0.0.1:18080"
+
+[[system]]
+name = "M-OLU"
+mode = "master"
+listen = "127.0.0.1:62100"
+passphrase = "olumaster"
+
+[[system]]
+name = "UP-OLU"
+mode = "peer"
+listen = "127.0.0.1:62101"
+master = "127.0.0.1:62200"
+radio_id = 312000201
+passphrase = "hbmaster"
+info = { callsign = "OLU", location = "loopback" }
+
+[[system]]
+name = "OB-OLU"
+mode = "openbridge"
+listen = "127.0.0.1:62300"
+network_id = 3129200
+target = "127.0.0.1:62400"
+passphrase = "obkey"
+
+# Scenario 3: OLU rewrites M-OLU TS2 TG4001 to its uplink (TS1 TG4000) and OpenBridge (TG4002).
+[[bridge]]
+name = "OUT"
+[[bridge.rule]]
+system = "M-OLU"
+ts = 2
+tgid = 4001
+active = true
+timeout_secs = 0
+timer_type = "NONE"
+[[bridge.rule]]
+system = "UP-OLU"
+ts = 1
+tgid = 4000
+active = true
+timeout_secs = 0
+timer_type = "NONE"
+[[bridge.rule]]
+system = "OB-OLU"
+ts = 1
+tgid = 4002
+active = true
+timeout_secs = 0
+timer_type = "NONE"

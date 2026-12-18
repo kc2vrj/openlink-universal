@@ -1,0 +1,75 @@
+[Unit]
+Description=OpenLink Universal daemon
+Documentation=file:///usr/share/doc/olu/SECURITY.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/local/bin/olud run --config /etc/olu/olu.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=3
+# Restarted if it stops answering (olud pings at a third of this while it is healthy).
+WatchdogSec=30
+TimeoutStopSec=15
+
+# Runs as a throwaway unprivileged user; nothing it does needs root.
+DynamicUser=yes
+ConfigurationDirectory=olu
+# The service user is unprivileged: it must be able to read the configuration (keep secrets
+# out of it: credentials or files in /etc/olu/secrets, see below).
+ConfigurationDirectoryMode=0755
+StateDirectory=olu
+StateDirectoryMode=0750
+UMask=0077
+# Secrets: keep them root-only (/etc/olu/secrets, mode 0600) and hand them over as credentials
+# in a drop-in (systemctl edit olud), e.g.
+#   LoadCredential=uplink:/etc/olu/secrets/uplink
+# with passphrase_file = "/run/credentials/olud.service/uplink" in the configuration. Saving the configuration from the web UI or API needs the file to be
+# writable: keep it in /var/lib/olu (--config /var/lib/olu/olu.toml) or add
+# ReadWritePaths=/etc/olu in a drop-in.
+
+# Sandbox.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# A DVSI AMBE stick on USB serial needs the device: in a drop-in set PrivateDevices=no and
+# DeviceAllow=/dev/ttyUSB0 rw (and SupplementaryGroups=dialout).
+PrivateDevices=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# /proc stays readable: the dashboard shows host load, memory and temperatures.
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @mount @debug @cpu-emulation @obsolete @raw-io @reboot @swap @clock @module
+SystemCallErrorNumber=EPERM
+
+# Resource ceilings: a flood cannot take the host down with it.
+LimitNOFILE=8192
+TasksMax=512
+MemoryMax=1G
+
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target

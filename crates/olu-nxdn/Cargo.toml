@@ -1,0 +1,12 @@
+[package]
+name = "olu-nxdn"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "NXDN reflector network packets, reflector and client for OpenLink Universal"
+
+[dependencies]
+olu-core.workspace = true
+serde.workspace = true

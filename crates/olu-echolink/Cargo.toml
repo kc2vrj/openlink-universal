@@ -1,0 +1,10 @@
+[package]
+name = "olu-echolink"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "EchoLink packets, text and wildcard matching for OpenLink Universal"
+
+[dependencies]
+flate2.workspace = true

@@ -1,0 +1,35 @@
+# OLU side of the cross-mode P25 test: a USRP system U1, OLU's P25 reflector P25R (TG 10) for a
+# test station, and a client link P25U to P25Parrot (TG 10), all on one cross bridge. IMBE comes
+# from the tcd provider (@TCD@, built with providers/tcd/build.sh). Loopback only.
+version = 1
+
+[api]
+listen = "127.0.0.1:18083"
+
+[codecs]
+tcd_library = "@TCD@"
+
+[[system]]
+name = "U1"
+mode = "usrp"
+listen = "127.0.0.1:34411"
+remote = "127.0.0.1:32411"
+
+[[system]]
+name = "P25R"
+mode = "p25-reflector"
+listen = "127.0.0.1:41010"
+tg = 10
+
+[[system]]
+name = "P25U"
+mode = "p25-client"
+listen = "127.0.0.1:41011"
+reflector = "127.0.0.1:42021"
+callsign = "N0OLU"
+tg = 10
+
+[[cross_bridge]]
+name = "Y"
+members = ["U1", "P25R", "P25U"]
+radio_id = 3100001

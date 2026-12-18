@@ -1,0 +1,22 @@
+# OLU side of the USRP interop test: AST is a USRP endpoint to an app_rpt node (chan_usrp),
+# LOCAL one to the test station; bridged. Loopback only.
+version = 1
+
+[api]
+listen = "127.0.0.1:18086"
+
+[[system]]
+name = "AST"
+mode = "usrp"
+listen = "127.0.0.1:34201"
+remote = "127.0.0.1:32201"
+
+[[system]]
+name = "LOCAL"
+mode = "usrp"
+listen = "127.0.0.1:34202"
+remote = "127.0.0.1:32202"
+
+[[usrp_bridge]]
+name = "AST-LOCAL"
+members = ["AST", "LOCAL"]

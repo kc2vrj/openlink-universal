@@ -1,0 +1,236 @@
+//! Live state shared between the protocol tasks and the API.
+
+use serde::Serialize;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::SystemTime;
+use tokio::sync::broadcast;
+
+pub const LAST_HEARD_CAP: usize = 200;
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct PeerSummary {
+    pub peer_id: u32,
+    pub callsign: String,
+    pub address: String,
+    pub state: String,
+    pub pings_received: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct SystemStatus {
+    pub mode: String,
+    pub listen: String,
+    pub state: String,
+    pub peers: Vec<PeerSummary>,
+    pub rx_packets: u64,
+    pub tx_packets: u64,
+    pub dropped_malformed: u64,
+    pub dropped_queue_full: u64,
+    /// Frames for a receiver that had gone (stopping or failed).
+    pub dropped_queue_closed: u64,
+    /// Cross bridges: audio that waited too long in the queue to be worth playing.
+    pub dropped_late: u64,
+    /// Packets from addresses the system's allow/deny lists refuse.
+    pub dropped_denied: u64,
+    /// Packets over the per-source rate limit.
+    pub dropped_rate_limited: u64,
+    /// Linked clients of an M17, YSF, D-STAR, NXDN or P25 reflector, or the calls of an IAX2 system.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub clients: serde_json::Value,
+    /// An AllStar hub: its node and the nodes linked to it.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub hub: serde_json::Value,
+    /// An EchoLink node: its directory login, stations and counters.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub echolink: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LastHeard {
+    pub time_unix_ms: u128,
+    /// "dmr", "m17", "ysf", "dstar", "nxdn", "p25", "analog" (USRP and IAX2) or "echolink".
+    pub protocol: &'static str,
+    pub system: String,
+    /// DMR IDs (0 for M17).
+    pub src: u32,
+    pub dst: u32,
+    /// M17 callsigns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub src_callsign: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dst_callsign: Option<String>,
+    /// The caller's first name, where the callsign list knows the radio ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<char>,
+    pub slot: u8,
+    pub call_type: String,
+    pub stream_id: u32,
+    pub duration_ms: Option<u64>,
+}
+
+/// Something that happened, for the API's event stream.
+#[derive(Debug, Clone, Serialize)]
+pub struct ApiEvent {
+    /// Increasing; a gap means the listener fell behind and missed events.
+    pub seq: u64,
+    pub time_unix_ms: u128,
+    /// "call_start", "call_end", "log", "audit", "config", "systems".
+    pub kind: &'static str,
+    pub data: serde_json::Value,
+}
+
+/// Fan-out of [`ApiEvent`]s. Slow listeners lose the oldest events, never block the sender.
+#[derive(Debug, Clone)]
+pub struct Bus {
+    tx: broadcast::Sender<Arc<ApiEvent>>,
+    seq: Arc<AtomicU64>,
+}
+
+impl Default for Bus {
+    fn default() -> Bus {
+        Bus { tx: broadcast::channel(1024).0, seq: Arc::new(AtomicU64::new(0)) }
+    }
+}
+
+impl Bus {
+    pub fn emit(&self, kind: &'static str, data: serde_json::Value) {
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let _ = self.tx.send(Arc::new(ApiEvent { seq, time_unix_ms: now_ms(), kind, data }));
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<ApiEvent>> {
+        self.tx.subscribe()
+    }
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Status {
+    pub systems: BTreeMap<String, SystemStatus>,
+    pub last_heard: VecDeque<LastHeard>,
+    pub bridges: serde_json::Value,
+    /// Same-mode bridges by protocol ("m17", "ysf", "dstar", "nxdn", "p25", "analog").
+    pub pass_bridges: BTreeMap<&'static str, serde_json::Value>,
+    #[serde(skip)]
+    pub bus: Bus,
+    /// Callsigns for radio IDs (empty unless global.callsign_lookup).
+    #[serde(skip)]
+    pub callsigns: Arc<crate::callsigns::Directory>,
+    /// Announcements (kept in data_dir; empty and unsaveable without one).
+    #[serde(skip)]
+    pub announce: Arc<crate::announce::Store>,
+    /// Sockets and protocol state handed from stopping systems to their successors.
+    #[serde(skip)]
+    pub handover: Arc<crate::handover::Handover>,
+    /// The running `iax2` systems that place calls to a PBX on request.
+    #[serde(skip)]
+    pub pages: crate::pages::Pages,
+}
+
+pub type Shared = Arc<RwLock<Status>>;
+
+pub fn now_ms() -> u128 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+impl Status {
+    pub fn push_heard(&mut self, mut h: LastHeard) {
+        if h.src_callsign.is_none() && h.src != 0 && matches!(h.protocol, "dmr" | "p25") {
+            if let Some((call, name)) = self.callsigns.lookup(h.src) {
+                h.src_callsign = Some(call);
+                h.src_name = Some(name).filter(|n| !n.is_empty());
+            }
+        }
+        if self.last_heard.len() >= LAST_HEARD_CAP {
+            self.last_heard.pop_back();
+        }
+        self.bus.emit("call_start", serde_json::to_value(&h).unwrap_or_default());
+        self.last_heard.push_front(h);
+    }
+
+    /// A call ended: record its length.
+    pub fn end_heard(&mut self, protocol: &str, system: &str, stream_id: u32, duration_ms: u64) {
+        if let Some(h) = self.last_heard.iter_mut().find(|h| h.protocol == protocol && h.stream_id == stream_id && h.system == system) {
+            h.duration_ms = Some(duration_ms);
+            let v = serde_json::to_value(&*h).unwrap_or_default();
+            self.bus.emit("call_end", v);
+        }
+    }
+}
+
+/// Recent calls kept across restarts, as JSON in `global.data_dir`.
+pub mod persist {
+    use super::{LastHeard, Shared};
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    const FILE: &str = "lastheard.json";
+    const EVERY: Duration = Duration::from_secs(15);
+    const PROTOCOLS: [&str; 8] = ["dmr", "m17", "ysf", "dstar", "nxdn", "p25", "analog", "echolink"];
+
+    pub fn path(dir: &Path) -> PathBuf {
+        dir.join(FILE)
+    }
+
+    /// The kept calls, newest first. Calls that were on air when olud stopped are marked ended.
+    pub fn load(p: &Path) -> Vec<LastHeard> {
+        let Ok(text) = std::fs::read_to_string(p) else { return vec![] };
+        let Ok(serde_json::Value::Array(v)) = serde_json::from_str(&text) else { return vec![] };
+        let s = |x: &serde_json::Value, k: &str| x[k].as_str().map(str::to_string);
+        let n = |x: &serde_json::Value, k: &str| x[k].as_u64().unwrap_or(0);
+        v.iter()
+            .filter_map(|x| {
+                let protocol = PROTOCOLS.iter().find(|p| Some(**p) == x["protocol"].as_str())?;
+                Some(LastHeard {
+                    time_unix_ms: u128::from(n(x, "time_unix_ms")),
+                    protocol,
+                    system: s(x, "system")?,
+                    src: n(x, "src") as u32,
+                    dst: n(x, "dst") as u32,
+                    src_callsign: s(x, "src_callsign"),
+                    dst_callsign: s(x, "dst_callsign"),
+                    src_name: s(x, "src_name"),
+                    module: s(x, "module").and_then(|m| m.chars().next()),
+                    slot: n(x, "slot") as u8,
+                    call_type: s(x, "call_type").unwrap_or_default(),
+                    stream_id: n(x, "stream_id") as u32,
+                    duration_ms: Some(x["duration_ms"].as_u64().unwrap_or(0)),
+                })
+            })
+            .take(super::LAST_HEARD_CAP)
+            .collect()
+    }
+
+    fn save(p: &Path, text: &str) {
+        let tmp = p.with_extension("json.part");
+        if let Err(e) = crate::callsigns::write_private(&tmp, text.as_bytes()).and_then(|_| std::fs::rename(&tmp, p)) {
+            tracing::warn!(file = %p.display(), error = %e, "recent calls not saved");
+        }
+    }
+
+    /// Saves the recent calls when they change (checked every 15 s) and once more on stop.
+    pub fn task(p: PathBuf, status: Shared, mut stop: tokio::sync::watch::Receiver<bool>) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let mut last = String::new();
+            let mut tick = tokio::time::interval(EVERY);
+            loop {
+                let stopping = tokio::select! {
+                    _ = tick.tick() => false,
+                    _ = stop.changed() => true,
+                };
+                let text = serde_json::to_string(&status.read().expect("status lock").last_heard).unwrap_or_default();
+                if text != last {
+                    let (p2, t2) = (p.clone(), text.clone());
+                    let _ = tokio::task::spawn_blocking(move || save(&p2, &t2)).await;
+                    last = text;
+                }
+                if stopping {
+                    return;
+                }
+            }
+        })
+    }
+}

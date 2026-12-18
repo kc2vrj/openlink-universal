@@ -1,0 +1,8 @@
+[Unit]
+Description=Synchronize OpenLink UDP listener rules with UFW
+After=ufw.service olud.service
+ConditionPathExists=/usr/sbin/ufw
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/olu/olu-ufw.py /etc/olu/olu.toml

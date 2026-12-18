@@ -1,0 +1,12 @@
+[package]
+name = "olu-p25"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "P25 Phase 1 reflector network records, reflector and client for OpenLink Universal"
+
+[dependencies]
+olu-core.workspace = true
+serde.workspace = true
