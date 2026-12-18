@@ -4,6 +4,7 @@
 //! for the API. Logins (including failures), configuration changes, reloads, system changes and
 //! user or token changes are recorded. Passwords, tokens and configuration contents never are.
 
+use crate::control::blocking_io;
 use crate::status::{now_ms, Bus};
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -41,8 +42,10 @@ impl Audit {
         tracing::info!(user, client, action, target, ok, detail, "audit");
         if let Some(p) = &self.file {
             let line = serde_json::to_string(&e).unwrap_or_default();
-            rotate(p, ROTATE_BYTES, KEEP);
-            let r = std::fs::OpenOptions::new().create(true).append(true).open(p).and_then(|mut f| writeln!(f, "{line}"));
+            let r = blocking_io(|| {
+                rotate(p, ROTATE_BYTES, KEEP);
+                std::fs::OpenOptions::new().create(true).append(true).open(p).and_then(|mut f| writeln!(f, "{line}"))
+            });
             if let Err(err) = r {
                 tracing::error!(file = %p.display(), error = %err, "audit log not written");
             }
