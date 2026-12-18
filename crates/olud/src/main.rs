@@ -21,6 +21,21 @@ enum Cmd {
         #[arg(short, long)]
         config: PathBuf,
     },
+    /// First-run setup: write a configuration file interactively (or with --non-interactive),
+    /// create the admin user, generate secret files, then run `olud check`.
+    Init {
+        #[arg(short, long)]
+        config: Option<PathBuf>,
+        /// Do not prompt: read all answers from environment variables (OLU_INIT_*).
+        #[arg(long)]
+        non_interactive: bool,
+    },
+    /// Print every UDP/TCP port the configuration listens on, plus ready-to-paste ufw and
+    /// firewalld commands.
+    Ports {
+        #[arg(short, long)]
+        config: PathBuf,
+    },
     /// Convert HBLink3 hblink.cfg (+ optional rules.py) to OLU TOML on stdout.
     ImportHblink {
         cfg: PathBuf,
@@ -127,6 +142,375 @@ fn user_cmd(config: &std::path::Path, action: UserCmd) -> Result<()> {
     Ok(())
 }
 
+/// First-run setup: write an initial configuration file interactively, create the admin user,
+/// generate secret files, then validate with `olud check`.
+fn init_cmd(config: Option<&std::path::Path>, non_interactive: bool) -> Result<()> {
+    let path = match config {
+        Some(p) => p.to_path_buf(),
+        None => PathBuf::from("/etc/olu/olu.toml"),
+    };
+
+    // --- helpers -------------------------------------------------------------
+    let ask = |prompt: &str| -> Result<String> {
+        print!("{prompt} ");
+        std::io::Write::flush(&mut std::io::stdout())?;
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        Ok(line.trim().to_string())
+    };
+    let ask_env = |name: &str, prompt: &str| -> Result<String> {
+        if let Ok(v) = std::env::var(name) {
+            if !v.is_empty() {
+                return Ok(v);
+            }
+        }
+        if non_interactive {
+            anyhow::bail!("{name} is required for --non-interactive");
+        }
+        ask(prompt)
+    };
+    let ask_bool = |prompt: &str| -> Result<bool> {
+        loop {
+            let ans = ask(&format!("{prompt} (y/n)"))?;
+            match ans.to_lowercase().as_str() {
+                "y" | "yes" => return Ok(true),
+                "n" | "no" => return Ok(false),
+                _ => println!("please answer y or n"),
+            }
+        }
+    };
+
+    // --- questions -----------------------------------------------------------
+    let _callsign = ask_env("OLU_INIT_CALLSIGN", "Your callsign (e.g. N0CALL):")?;
+    let _radio_id: u32 = ask_env("OLU_INIT_RADIO_ID", "Your DMR ID (e.g. 3120001):")?
+        .parse()
+        .map_err(|e| anyhow::anyhow!("invalid DMR ID: {e}"))?;
+    let network = ask_env("OLU_INIT_NETWORK", "Network name (e.g. NC-MASTER):")?;
+    let net_lower = network.to_lowercase();
+
+    // --- secret directory ----------------------------------------------------
+    let secret_dir = PathBuf::from("/etc/olu/secrets");
+    std::fs::create_dir_all(&secret_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&secret_dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+
+fn write_secret(dir: &std::path::Path, name: &str, value: &str) -> Result<()> {
+        let p = dir.join(name);
+        std::fs::write(&p, value)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
+        }
+        println!("wrote secret {name} to {}", p.display());
+        Ok(())
+    }
+
+    // --- build config --------------------------------------------------------
+    let mut systems: Vec<String> = Vec::new();
+    let mut bridges: Vec<String> = Vec::new();
+    let mut listen_ports: Vec<String> = Vec::new();
+
+    let mut push_system = |name: &str, listen: &str, block: &str| {
+        if !listen.is_empty() {
+            listen_ports.push(listen.to_string());
+        }
+        systems.push(format!("[[system]]\nname = \"{name}\"\n{block}"));
+    };
+
+    let mut push_bridge = |name: &str, system: &str, ts: u8, tgid: u32| {
+        bridges.push(format!(
+            "\n[[bridge]]\nname = \"{name}\"\n[[bridge.rule]]\nsystem = \"{system}\"\nts = {ts}\ntgid = {tgid}\nactive = true\ntimeout_secs = 0\ntimer_type = \"NONE\"\n"
+        ));
+    };
+
+    // --- master --------------------------------------------------------------
+    if ask_bool("Set up a local DMR master (listens for repeaters/hotspots)?")? {
+        let listen = ask_env("OLU_INIT_MASTER_LISTEN", "Master listen address (0.0.0.0:62031):")?;
+        let pass = ask_env("OLU_INIT_MASTER_PASS", "Master passphrase (auto-generated if blank):")?;
+        let pass = if pass.is_empty() {
+            let mut s = String::new();
+            for _ in 0..20 {
+                s.push(char::from(b'A' + (rand::random::<u8>() % 26)));
+            }
+            s
+        } else {
+            pass
+        };
+        write_secret(&secret_dir, &format!("{net_lower}-master.pass"), &pass)?;
+        push_system(
+            "MASTER",
+            &listen,
+            &format!(
+                "mode = \"master\"\nlisten = \"{listen}\"\npassphrase_file = \"/etc/olu/secrets/{network}-master.pass\"\nrepeat = true\nmax_peers = 20\ngroup_hangtime_secs = 5\nunit = true\n"
+            ),
+        );
+        push_bridge("LOCAL", "MASTER", 1, 9);
+        push_bridge("LOCAL", "MASTER", 2, 9);
+    }
+
+    // --- peer/uplink ---------------------------------------------------------
+    if ask_bool("Set up a DMR peer (connect to another master)?")? {
+        let listen = ask_env("OLU_INIT_PEER_LISTEN", "Peer listen address (0.0.0.0:54001):")?;
+        let master = ask_env("OLU_INIT_PEER_MASTER", "Master address (host:port):")?;
+        let radio_id: u32 = ask_env("OLU_INIT_PEER_RADIO_ID", "Your DMR ID (e.g. 3120001):")?
+            .parse()
+            .map_err(|e| anyhow::anyhow!("invalid DMR ID: {e}"))?;
+        let pass = ask_env("OLU_INIT_PEER_PASS", "Peer passphrase (auto-generated if blank):")?;
+        let pass = if pass.is_empty() {
+            let mut s = String::new();
+            for _ in 0..20 {
+                s.push(char::from(b'A' + (rand::random::<u8>() % 26)));
+            }
+            s
+        } else {
+            pass
+        };
+        write_secret(&secret_dir, &format!("{net_lower}-peer.pass"), &pass)?;
+        push_system(
+            "PEER",
+            &listen,
+            &format!(
+                "mode = \"peer\"\nlisten = \"{listen}\"\nmaster = \"{master}\"\nradio_id = {radio_id}\npassphrase_file = \"/etc/olu/secrets/{network}-peer.pass\"\n"
+            ),
+        );
+    }
+
+    // --- reflectors ----------------------------------------------------------
+    if ask_bool("Set up an M17 reflector?")? {
+        let listen = ask_env("OLU_INIT_M17_LISTEN", "M17 reflector listen address (0.0.0.0:17000):")?;
+        let cs = ask_env("OLU_INIT_M17_CALLSIGN", "M17 callsign (e.g. M17-OLU):")?;
+        let mods = ask_env("OLU_INIT_M17_MODULES", "Modules (e.g. ABC):")?;
+        push_system(
+            "M17-LOCAL",
+            &listen,
+            &format!("mode = \"m17-reflector\"\nlisten = \"{listen}\"\ncallsign = \"{cs}\"\nmodules = \"{mods}\"\n"),
+        );
+    }
+    if ask_bool("Set up a YSF reflector?")? {
+        let listen = ask_env("OLU_INIT_YSF_LISTEN", "YSF reflector listen address (0.0.0.0:42000):")?;
+        let rn = ask_env("OLU_INIT_YSF_NAME", "Reflector name (e.g. OLU Example):")?;
+        push_system(
+            "YSF-LOCAL",
+            &listen,
+            &format!(
+                "mode = \"ysf-reflector\"\nlisten = \"{listen}\"\nreflector_name = \"{rn}\"\ndescription = \"OLU\"\npoll_name = \"OLU\"\n"
+            ),
+        );
+    }
+    if ask_bool("Set up a D-STAR DExtra reflector?")? {
+        let listen = ask_env("OLU_INIT_DSTAR_LISTEN", "D-STAR reflector listen address (0.0.0.0:30001):")?;
+        let cs = ask_env("OLU_INIT_DSTAR_CALLSIGN", "D-STAR callsign (e.g. XRF999):")?;
+        let mods = ask_env("OLU_INIT_DSTAR_MODULES", "Modules (e.g. ABC):")?;
+        push_system(
+            "DSTAR-LOCAL",
+            &listen,
+            &format!(
+                "mode = \"dstar-reflector\"\nlisten = \"{listen}\"\nprotocol = \"dextra\"\ncallsign = \"{cs}\"\nmodules = \"{mods}\"\n"
+            ),
+        );
+    }
+    if ask_bool("Set up an NXDN reflector?")? {
+        let listen = ask_env("OLU_INIT_NXDN_LISTEN", "NXDN reflector listen address (0.0.0.0:41400):")?;
+        let tg = ask_env("OLU_INIT_NXDN_TG", "NXDN talkgroup (e.g. 10200):")?;
+        push_system(
+            "NXDN-LOCAL",
+            &listen,
+            &format!("mode = \"nxdn-reflector\"\nlisten = \"{listen}\"\ntg = {tg}\n"),
+        );
+    }
+    if ask_bool("Set up a P25 Phase 1 reflector?")? {
+        let listen = ask_env("OLU_INIT_P25_LISTEN", "P25 reflector listen address (0.0.0.0:41000):")?;
+        let tg = ask_env("OLU_INIT_P25_TG", "P25 talkgroup (e.g. 10200):")?;
+        push_system(
+            "P25-LOCAL",
+            &listen,
+            &format!("mode = \"p25-reflector\"\nlisten = \"{listen}\"\ntg = {tg}\n"),
+        );
+    }
+
+    // --- echo/weather/announce -----------------------------------------------
+    if ask_bool("Set up the built-in echo (parrot) on TG 9999?")? {
+        push_system("ECHO", "", "mode = \"echo\"\n");
+        push_bridge("ECHO", "MASTER", 2, 9999);
+        push_bridge("ECHO", "ECHO", 2, 9999);
+    }
+    if ask_bool("Set up weather alerts (needs tts + AMBE+2)?")? {
+        let listen = ask_env("OLU_INIT_WX_LISTEN", "Weather system listen (leave blank to skip listen):")?;
+        let rid: u32 = ask_env("OLU_INIT_WX_RADIO_ID", "Weather radio ID (e.g. 9990):")?
+            .parse()
+            .map_err(|e| anyhow::anyhow!("invalid radio ID: {e}"))?;
+        let tts = ask_env("OLU_INIT_WX_TTS", "TTS command (e.g. piper --model ... --output_raw):")?;
+        let zones = ask_env("OLU_INIT_WX_ZONES", "NWS zones (comma-separated, e.g. WAC045):")?;
+        let tgid: u32 = ask_env("OLU_INIT_WX_TG", "Weather talkgroup (e.g. 10):")?
+            .parse()
+            .map_err(|e| anyhow::anyhow!("invalid talkgroup: {e}"))?;
+        push_system(
+            "WX",
+            &listen,
+            &format!(
+                "mode = \"weather\"\nradio_id = {rid}\ntts = [{tts:?}]\n[[system.area]]\nname = \"Weather Area\"\nzones = [{zones:?}]\ntg = {tgid}\n",
+            ),
+        );
+    }
+
+    // --- admin user ----------------------------------------------------------
+    let admin_name = ask_env("OLU_INIT_ADMIN", "Admin username (admin):")?;
+    let admin_name = if admin_name.is_empty() { "admin".to_string() } else { admin_name };
+    let admin_pass = if non_interactive {
+        std::env::var("OLU_INIT_ADMIN_PASS")?
+    } else {
+        password(true)?
+    };
+
+    // --- write config --------------------------------------------------------
+    let mut toml = String::new();
+    toml.push_str("# OpenLink Universal — generated by `olud init`\n");
+    toml.push_str("version = 1\n\n");
+    toml.push_str("[global]\n");
+    toml.push_str("ping_time_secs = 5\n");
+    toml.push_str("max_missed = 3\n");
+    toml.push_str("# data_dir = \"/var/lib/olu\"\n# callsign_lookup = true\n\n");
+    toml.push_str("[api]\n");
+    toml.push_str("listen = \"127.0.0.1:8080\"\n");
+    toml.push_str("users_file = \"/etc/olu/users.toml\"\n");
+    toml.push_str("# audit_file = \"/var/lib/olu/audit.log\"\n\n");
+    for s in &systems {
+        toml.push_str(s);
+        toml.push('\n');
+    }
+    for b in &bridges {
+        toml.push_str(b);
+    }
+    toml.push_str("\n# --- codecs ---\n");
+    toml.push_str("# [codecs]\n");
+    toml.push_str("# codec2_library = \"/usr/lib/x86_64-linux-gnu/libcodec2.so.1.0\"\n");
+    toml.push_str("# tcd_library = \"/opt/olu/libolu_tcd.so\"\n");
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, &toml)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+    }
+    println!("wrote configuration to {}", path.display());
+
+    // --- create admin user ---------------------------------------------------
+    let cfg = olu_config::Config::load(&path)?;
+    let users_file = cfg.api.users_file.clone().ok_or_else(|| {
+        anyhow::anyhow!("{}: set api.users_file in the config", path.display())
+    })?;
+    use olud::auth::{Auth, Role};
+    let auth = Auth::load(std::path::Path::new(&users_file), cfg.api.session_hours)?;
+    auth.add_user(&admin_name, Role::Admin, &admin_pass)?;
+    println!("added admin user {admin_name} to {users_file}");
+
+    // --- validate ------------------------------------------------------------
+    println!("\nValidating configuration with `olud check`...");
+    let check = std::process::Command::new("olud")
+        .args(["check", "--config", path.to_str().unwrap()])
+        .output()?;
+    print!("{}", String::from_utf8_lossy(&check.stdout));
+    eprint!("{}", String::from_utf8_lossy(&check.stderr));
+    if !check.status.success() {
+        anyhow::bail!("olud check failed (exit {})", check.status);
+    }
+    println!("\nInitial setup complete. Start olud with:\n  olud run --config {}", path.display());
+    Ok(())
+}
+
+/// Print every UDP/TCP port the configuration listens on, plus ready-to-paste
+/// ufw and firewalld commands.
+fn ports_cmd(config: &PathBuf) -> Result<()> {
+    let text = std::fs::read_to_string(config)?;
+    let doc: toml_edit::DocumentMut = text.parse()?;
+
+    let mut udp: Vec<String> = Vec::new();
+    let mut tcp: Vec<String> = Vec::new();
+
+    // Systems
+    if let Some(sys) = doc.get("system").and_then(|v| v.as_array_of_tables()) {
+        for s in sys {
+            let mode = s.get("mode").and_then(|v| v.as_str()).unwrap_or("");
+            let listen = s.get("listen").and_then(|v| v.as_str()).unwrap_or("");
+            if listen.is_empty() {
+                continue;
+            }
+            let proto = match mode {
+                "master" | "peer" | "ipsc-peer" | "ipsc-master" | "openbridge" => "udp",
+                "m17-reflector" | "m17-client" => "udp",
+                "ysf-reflector" | "ysf-client" => "udp",
+                "dstar-reflector" | "dstar-client" => "udp",
+                "nxdn-reflector" | "nxdn-client" => "udp",
+                "p25-reflector" | "p25-client" => "udp",
+                "usrp" | "iax2" | "echolink" => "udp",
+                _ => "udp",
+            };
+            let entry = format!("{listen}/{proto}");
+            if proto == "udp" {
+                udp.push(entry);
+            } else {
+                tcp.push(entry);
+            }
+        }
+    }
+
+    // API
+    if let Some(api) = doc.get("api").and_then(|v| v.as_table()) {
+        if let Some(listen) = api.get("listen").and_then(|v| v.as_str()) {
+            tcp.push(format!("{listen}/tcp"));
+        }
+    }
+
+    udp.sort();
+    udp.dedup();
+    tcp.sort();
+    tcp.dedup();
+
+    println!("=== Ports in {} ===", config.display());
+    if !udp.is_empty() {
+        println!("\nUDP:");
+        for p in &udp {
+            println!("  {p}");
+        }
+    }
+    if !tcp.is_empty() {
+        println!("\nTCP:");
+        for p in &tcp {
+            println!("  {p}");
+        }
+    }
+
+    println!("\n=== ufw ===");
+    for p in &udp {
+        let port = p.split('/').next().unwrap_or(p);
+        println!("sudo ufw allow {port}/udp");
+    }
+    for p in &tcp {
+        let port = p.split('/').next().unwrap_or(p);
+        println!("sudo ufw allow {port}/tcp");
+    }
+
+    println!("\n=== firewalld ===");
+    for p in &udp {
+        let port = p.split('/').next().unwrap_or(p);
+        println!("sudo firewall-cmd --permanent --add-port={port}/udp");
+    }
+    for p in &tcp {
+        let port = p.split('/').next().unwrap_or(p);
+        println!("sudo firewall-cmd --permanent --add-port={port}/tcp");
+    }
+    println!("sudo firewall-cmd --reload");
+
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     use tracing_subscriber::layer::SubscriberExt;
@@ -154,6 +538,8 @@ async fn main() -> Result<()> {
                 Err(e) => anyhow::bail!("{e}"),
             }
         }
+        Cmd::Init { config, non_interactive } => init_cmd(config.as_deref(), non_interactive)?,
+        Cmd::Ports { config } => ports_cmd(&config)?,
         Cmd::Check { config } => {
             let cfg = olu_config::Config::load(&config)?;
             for s in cfg.systems.iter().filter(|s| s.enabled && s.mode.is_dmr() && !s.mode.is_builtin()) {
