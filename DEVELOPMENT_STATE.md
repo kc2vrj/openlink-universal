@@ -1,6 +1,13 @@
 # Development state
 
-_Last updated: 2026-12-17_
+_Last updated: 2026-12-18_
+
+## Release setup
+
+- The initial public release is in main. The next release adds `olud init` and `olud ports`.
+- First-run web setup creates one administrator using a one-time code from the service log.
+  It applies to a configured, empty users file and requires HTTPS or direct loopback.
+- Production soak began 2026-12-18. The seven-day report is scheduled for 2026-12-25.
 
 ## Done
 - Phase 0: research matrix, ADRs 0001-0003, roadmap.

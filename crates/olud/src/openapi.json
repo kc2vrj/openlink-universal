@@ -224,6 +224,52 @@
     ]
    }
   },
+  "/api/v1/auth/first-user": {
+   "get": {
+    "summary": "Check whether web setup is available on this connection",
+    "x-olu-role": "public",
+    "responses": {
+     "200": {
+      "description": "Setup availability",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": ["available"],
+         "properties": { "available": { "type": "boolean" } }
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "Create the first administrator and set a session cookie",
+    "description": "Requires a one-time setup code from the daemon service log and HTTPS or a direct loopback connection without trusted proxies.",
+    "x-olu-role": "public",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": ["name", "password", "code"],
+        "properties": {
+         "name": { "type": "string" },
+         "password": { "type": "string", "format": "password" },
+         "code": { "type": "string", "format": "password" }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": { "description": "Administrator created and signed in" },
+     "400": { "description": "Invalid account data" },
+     "403": { "description": "Setup unavailable or code invalid" }
+    }
+   }
+  },
   "/api/v1/auth/password": {
    "post": {
     "summary": "Change one's own password (ends the user's sessions)",

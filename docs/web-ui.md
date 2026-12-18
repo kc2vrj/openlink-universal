@@ -18,6 +18,14 @@ Every change is checked before it is applied, saved to the configuration file wi
 kept, and recorded in the audit log. A backup of the file is made first. Only the systems a
 change touches restart; links on the others carry on. `SECURITY.md` covers users, tokens and TLS.
 
+## Create the first administrator
+
+If `api.users_file` is configured and contains no users, start `olud` and open the web UI over HTTPS
+or through a direct loopback connection with no trusted proxies configured. Copy the one-time setup code from the daemon's startup output
+(`journalctl -u olud` on systemd), then enter it with a username and password. The UI signs you in
+after the account is saved. Restarting before setup finishes generates a new code. With users
+already configured, the UI opens the normal login page.
+
 ## Pages
 
 | Page | Shows | Changes (role) |

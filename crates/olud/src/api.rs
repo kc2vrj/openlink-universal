@@ -10,12 +10,12 @@
 use crate::analysis;
 use crate::auth::{LoginError, Principal, Role};
 use crate::control::Daemon;
+use crate::httpguard::{HttpGuard, Https};
 use anyhow::{Context, Result};
 use axum::body::{Body, Bytes};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use crate::httpguard::{HttpGuard, Https};
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
 use axum::Extension;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -51,6 +51,10 @@ pub async fn serve(daemon: St, cfg: &olu_config::Api) -> Result<Server> {
     let addr = listener.local_addr()?;
     let tls = cfg.tls_cert.is_some();
     let proxies = cfg.proxies()?;
+    if let Some(code) = daemon.auth.prepare_setup() {
+        // The API's tracing ring is visible to read-only API tokens.
+        eprintln!("OpenLink first-run setup code: {code}");
+    }
     let app = router(daemon, tls).into_make_service_with_connect_info::<SocketAddr>();
     let handle = axum_server::Handle::new();
     let h = handle.clone();
@@ -97,6 +101,7 @@ pub const PATHS: &[&str] = &[
     "/api/v1/auth/login",
     "/api/v1/auth/logout",
     "/api/v1/auth/me",
+    "/api/v1/auth/first-user",
     "/api/v1/auth/password",
     "/api/v1/systems",
     "/api/v1/systems/{name}/enabled",
@@ -144,6 +149,7 @@ pub fn router(d: St, _tls: bool) -> Router {
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/me", get(me))
+        .route("/api/v1/auth/first-user", get(first_user_status).post(first_user))
         .route("/api/v1/auth/password", post(change_password))
         .route("/api/v1/systems", get(systems))
         .route("/api/v1/systems/:name/enabled", put(set_enabled))
@@ -416,6 +422,51 @@ async fn logout(State(d): State<St>, Extension(Https(tls)): Extension<Https>, h:
     let mut r = Json(json!({ "ok": true })).into_response();
     r.headers_mut().insert(header::SET_COOKIE, session_cookie("", 0, tls));
     r
+}
+
+fn setup_transport(d: &Daemon, ci: SocketAddr, tls: bool) -> bool {
+    tls || (d.api_at_start.trusted_proxies.is_empty() && olu_core::net::canonical(ci.ip()).is_loopback())
+}
+
+async fn first_user_status(
+    State(d): State<St>,
+    ConnectInfo(ci): ConnectInfo<SocketAddr>,
+    Extension(Https(tls)): Extension<Https>,
+) -> R {
+    Ok(Json(json!({ "available": setup_transport(&d, ci, tls) && d.auth.setup_available() })))
+}
+
+#[derive(Deserialize)]
+struct FirstUserReq {
+    name: String,
+    password: String,
+    code: String,
+}
+
+async fn first_user(
+    State(d): State<St>,
+    ConnectInfo(ci): ConnectInfo<SocketAddr>,
+    Extension(Https(tls)): Extension<Https>,
+    Json(q): Json<FirstUserReq>,
+) -> R<Response> {
+    if !setup_transport(&d, ci, tls) {
+        return Err(err(StatusCode::FORBIDDEN, "first-run setup requires HTTPS or a loopback connection"));
+    }
+    if q.name.len() > 64 || q.password.len() > 1024 || q.code.len() > 128 {
+        return Err(err(StatusCode::BAD_REQUEST, "user, password or setup code too long"));
+    }
+    let d2 = d.clone();
+    let name = q.name.clone();
+    let result = tokio::task::spawn_blocking(move || d2.auth.create_first_admin(&q.code, &q.name, &q.password))
+        .await
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let token = result
+        .map_err(|e| err(StatusCode::BAD_REQUEST, e.to_string()))?
+        .ok_or_else(|| err(StatusCode::FORBIDDEN, "setup code is invalid or setup is complete"))?;
+    d.audit.record(&name, &client(&ci), "add user", &name, true, "first user");
+    let mut resp = Json(json!({ "ok": true, "user": name, "role": Role::Admin })).into_response();
+    resp.headers_mut().insert(header::SET_COOKIE, session_cookie(&token, d.auth.session_ttl().as_secs(), tls));
+    Ok(resp)
 }
 
 async fn me(State(d): State<St>, h: HeaderMap) -> R {

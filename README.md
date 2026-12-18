@@ -50,7 +50,8 @@ export OLU_LOCAL_PASSPHRASE='choose-one'   # the passphrase hotspots use on the 
 ```
 
 Then open the web UI at the `[api] listen` address (`http://127.0.0.1:8080/` in the example) and
-log in. Point a hotspot at this host, port 62031, with that passphrase. The example's other
+log in. To create the administrator in the browser, skip `olud user add` and use the one-time setup
+code printed when `olud run` starts. Point a hotspot at this host, port 62031, with that passphrase. The example's other
 links are off until you fill in their addresses and secrets.
 `olu-tui --url http://127.0.0.1:8080 --user admin` gives the same controls in a terminal.
 

@@ -16,6 +16,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -138,6 +139,7 @@ pub struct Auth {
     file: Option<PathBuf>,
     data: RwLock<UsersFile>,
     sessions: Mutex<HashMap<[u8; 32], Session>>,
+    setup_code: Mutex<Option<[u8; 32]>>,
     /// Session snapshots taken, and the newest one written.
     save_seq: std::sync::atomic::AtomicU64,
     saved: Mutex<u64>,
@@ -252,7 +254,7 @@ impl Auth {
     }
 
     fn with(file: Option<PathBuf>, data: UsersFile, session_hours: u32) -> Auth {
-        Auth { file, data: RwLock::new(data), sessions: Mutex::new(HashMap::new()), save_seq: std::sync::atomic::AtomicU64::new(0), saved: Mutex::new(0), failures: Mutex::new(HashMap::new()), user_failures: Mutex::new(HashMap::new()), ttl: Duration::from_secs(u64::from(session_hours) * 3600) }
+        Auth { file, data: RwLock::new(data), sessions: Mutex::new(HashMap::new()), setup_code: Mutex::new(None), save_seq: std::sync::atomic::AtomicU64::new(0), saved: Mutex::new(0), failures: Mutex::new(HashMap::new()), user_failures: Mutex::new(HashMap::new()), ttl: Duration::from_secs(u64::from(session_hours) * 3600) }
     }
 
     /// Whether users are configured (otherwise everything is read-only and open).
@@ -262,6 +264,43 @@ impl Auth {
 
     pub fn has_users(&self) -> bool {
         !self.data.read().expect("users").users.is_empty()
+    }
+
+    /// Enable web setup for an empty, configured users file. The cleartext code
+    /// is returned once for the service log and kept out of the API log buffer.
+    pub(crate) fn prepare_setup(&self) -> Option<String> {
+        let mut setup = self.setup_code.lock().expect("setup");
+        if !self.enabled() || setup.is_some() || self.has_users() {
+            return None;
+        }
+        let code = random_token("olu_setup_");
+        *setup = Some(sha(&code));
+        Some(code)
+    }
+
+    pub(crate) fn setup_available(&self) -> bool {
+        self.setup_code.try_lock().is_ok_and(|code| code.is_some()) && !self.has_users()
+    }
+
+    /// Serialize setup requests through the password hash and durable user write.
+    /// A failed write leaves the code usable for a retry.
+    pub(crate) fn create_first_admin(&self, code: &str, name: &str, password: &str) -> Result<Option<String>> {
+        let mut setup = self.setup_code.lock().expect("setup");
+        if !setup.as_ref().is_some_and(|expected| bool::from(expected.ct_eq(&sha(code)))) || self.has_users() {
+            return Ok(None);
+        }
+        Self::valid_name(name)?;
+        let hash = hash_password(password)?;
+        self.change(|d| {
+            if !d.users.is_empty() {
+                bail!("users already exist");
+            }
+            d.users.push(User { name: name.into(), role: Role::Admin, hash, created_unix: now_unix() });
+            Ok(())
+        })?;
+        *setup = None;
+        drop(setup);
+        Ok(Some(self.new_session(name)))
     }
 
     pub fn session_ttl(&self) -> Duration {
@@ -311,12 +350,17 @@ impl Auth {
             return Err(LoginError::Bad);
         };
         self.failures.lock().expect("failures").remove(&ip);
+        let token = self.new_session(&user.name);
+        Ok((token, Principal { name: user.name, role: user.role, via: "session" }))
+    }
+
+    fn new_session(&self, name: &str) -> String {
         let token = random_token("ols_");
         let mut s = self.sessions.lock().expect("sessions");
         s.retain(|_, v| v.live());
-        s.insert(sha(&token), Session { user: user.name.clone(), expires_unix: now_unix() + self.ttl.as_secs() });
+        s.insert(sha(&token), Session { user: name.into(), expires_unix: now_unix() + self.ttl.as_secs() });
         self.save_sessions(s);
-        Ok((token, Principal { name: user.name, role: user.role, via: "session" }))
+        token
     }
 
     pub fn logout(&self, token: &str) {
@@ -480,6 +524,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d.join("users.toml")
+    }
+
+    #[test]
+    fn first_admin_consumes_the_setup_code_once() {
+        assert!(Auth::open().prepare_setup().is_none());
+        let p = tmp("first-admin");
+        let a = Auth::load(&p, 2).unwrap();
+        let code = a.prepare_setup().unwrap();
+        assert!(a.setup_available());
+        assert!(a.create_first_admin("incorrect", "first", "a valid password").unwrap().is_none());
+        assert!(a.create_first_admin(&code, "first", "short").is_err());
+        assert!(!p.exists());
+
+        let sessions = std::thread::scope(|s| {
+            let first = s.spawn(|| a.create_first_admin(&code, "first", "a valid password").unwrap());
+            let second = s.spawn(|| a.create_first_admin(&code, "second", "a valid password").unwrap());
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+        let tokens: Vec<_> = sessions.into_iter().flatten().collect();
+        assert_eq!(tokens.len(), 1);
+        assert!(!a.setup_available());
+        let loaded = Auth::load(&p, 2).unwrap();
+        assert_eq!(loaded.users().len(), 1);
+        assert_eq!(loaded.principal(&tokens[0]).unwrap().role, Role::Admin);
+        assert!(loaded.prepare_setup().is_none());
+        assert!(!std::fs::read_to_string(&p).unwrap().contains(&code));
     }
 
     #[test]

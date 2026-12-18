@@ -2327,6 +2327,38 @@ function loginView() {
     } }, user, pw, h('button', { class: 'primary', type: 'submit' }, 'Log in'), msg)));
 }
 
+function firstRunView() {
+  replace($('nav'), []);
+  document.title = 'Create administrator · OpenLink Universal';
+  const code = h('input', { type: 'password', autocomplete: 'off', maxlength: 128, required: true, autofocus: true });
+  const user = h('input', { autocomplete: 'username', maxlength: 64, required: true });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', minlength: 10, required: true });
+  const repeat = h('input', { type: 'password', autocomplete: 'new-password', required: true });
+  const msg = h('div', { role: 'status' });
+  const submit = h('button', { class: 'primary', type: 'submit' }, 'Create administrator');
+  const form = h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    if (pw.value !== repeat.value) {
+      replace(msg, h('div', { class: 'msg bad' }, 'Passwords do not match.'));
+      return;
+    }
+    submit.disabled = true;
+    try {
+      await api('POST', '/api/v1/auth/first-user', { name: user.value.trim(), password: pw.value, code: code.value.trim() });
+      code.value = pw.value = repeat.value = '';
+      location.hash = '#/';
+      await start();
+    } catch (er) {
+      replace(msg, h('div', { class: 'msg bad' }, er.message));
+    } finally {
+      submit.disabled = false;
+    }
+  } }, h('label', { class: 'f' }, 'Setup code', code), h('label', { class: 'f' }, 'Username', user),
+  h('label', { class: 'f' }, 'Password', pw), h('label', { class: 'f' }, 'Repeat password', repeat), submit, msg);
+  replace($('main'), h('section', { class: 'panel login' }, h('h1', {}, 'Create the first administrator'),
+    h('p', {}, 'Enter the one-time setup code from the olud service log. Use at least 10 characters for the password.'), form));
+}
+
 async function logout() {
   try { await api('POST', '/api/v1/auth/logout'); } catch (_) { /* ignore */ }
   S.me = null;
@@ -2342,6 +2374,14 @@ async function start() {
   } catch (e) {
     S.me = null;
     $('logout').classList.add('hidden');
+    if (e.status === 401) {
+      const setup = await get('/auth/first-user').catch(() => null);
+      if (setup?.available) {
+        $('whoami').textContent = '';
+        firstRunView();
+        return;
+      }
+    }
     let publicOn = false;
     try { await get('/public'); publicOn = true; } catch (_) { /* off */ }
     if (!publicOn) {
