@@ -150,7 +150,7 @@ async fn start_with(cfg: Config, text: String, path: Option<std::path::PathBuf>)
     let api_cfg = cfg.api.clone();
     let daemon = control::Daemon::new(cfg, text, path, status.clone())?;
     if daemon.auth.enabled() && !daemon.auth.has_users() {
-        tracing::warn!("api.users_file has no users: add one with `olud user add NAME --role admin`");
+        tracing::warn!("api.users_file has no users: use web setup or run `olud user add NAME --role admin` before starting");
     }
     daemon.start_engine().await?;
     let api = if api_cfg.enabled {
