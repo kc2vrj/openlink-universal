@@ -1,0 +1,24 @@
+# OLU side of the P25 interop test: reflector P25R (TG 10200) for P25Gateway, and a client link
+# P25U to P25Parrot (TG 10), bridged together. Loopback only.
+version = 1
+
+[api]
+listen = "127.0.0.1:18085"
+
+[[system]]
+name = "P25R"
+mode = "p25-reflector"
+listen = "127.0.0.1:41000"
+tg = 10200
+
+[[system]]
+name = "P25U"
+mode = "p25-client"
+listen = "127.0.0.1:41001"
+reflector = "127.0.0.1:42011"
+callsign = "N0OLU"
+tg = 10
+
+[[p25_bridge]]
+name = "P25R-PARROT"
+members = ["P25R", "P25U"]

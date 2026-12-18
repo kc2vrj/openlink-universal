@@ -1,0 +1,33 @@
+# OpenLink Universal with Docker Compose:
+#   docker compose -f packaging/docker/compose.yaml up -d
+# Put olu.toml in ./config (mounted read-only at /etc/olu) and secrets in ./config/secrets.
+services:
+  olud:
+    build:
+      context: ../..
+      dockerfile: packaging/docker/Dockerfile
+    image: olu:latest
+    restart: unless-stopped
+    # Radio protocols use many UDP ports, and peers expect replies from the port they sent
+    # to: host networking keeps that simple. Set [api] listen to where the web UI should be.
+    network_mode: host
+    volumes:
+      - ./config:/etc/olu:ro
+      - olu-state:/var/lib/olu
+      # Your own build of the tcd codec provider ([codecs] tcd_library = "/opt/olu/libolu_tcd.so"):
+      # - /opt/olu/libolu_tcd.so:/opt/olu/libolu_tcd.so:ro
+    environment:
+      RUST_LOG: info
+      # Where the health check reaches the API ([api] listen).
+      OLU_HEALTH_URL: http://127.0.0.1:8080/api/v1/health
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 512
+    stop_grace_period: 15s
+
+volumes:
+  olu-state:

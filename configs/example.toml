@@ -1,0 +1,414 @@
+# OpenLink Universal example: one Homebrew master for local repeaters/hotspots, an uplink to
+# another Homebrew master, and an OpenBridge link. Addresses are documentation placeholders.
+# Validate with: olud check --config configs/example.toml
+version = 1
+
+[global]
+ping_time_secs = 5
+max_missed = 3
+# max_pps_per_source = 1000      # packets/s one address may send a system (burst twice that); 0: off
+# data_dir = "/var/lib/olu"      # keep recent calls (and the callsign list) across restarts
+# callsign_lookup = true         # callsigns for DMR IDs from RadioID.net (needs data_dir);
+#                                # cross bridges also send D-STAR/YSF/M17 speakers into DMR
+#                                # and P25 under their own radio ID
+
+[global.acl]
+subscriber = "DENY:1"          # HBLink3 ACL syntax
+
+[api]
+listen = "127.0.0.1:8080"      # API and web UI. Any other address needs users_file and TLS (or a
+                               # trusted proxy that terminates TLS); see SECURITY.md
+# users_file = "/etc/olu/users.toml"   # enables logins and changes; add users with
+#                                      #   olud user add NAME --role admin --config THIS_FILE
+# audit_file = "/var/lib/olu/audit.log"
+# tls_cert = "/etc/olu/tls/cert.pem"   # serve HTTPS
+# tls_key = "/etc/olu/tls/key.pem"
+# public_dashboard = false             # the Dashboard and Routing pages without logging in
+#                                      # (no addresses; no logs, host stats or configuration)
+# metrics_public = false               # /metrics without a token
+# session_hours = 12
+# backups = 20                         # configuration backups kept when the API saves changes
+# trusted_proxies = ["127.0.0.1"]      # reverse proxy whose X-Forwarded-For/-Proto are believed
+# max_requests_per_second = 50         # per client address; 0: no limit
+
+[[system]]
+name = "LOCAL"
+mode = "master"
+listen = "0.0.0.0:62031"
+passphrase_env = "OLU_LOCAL_PASSPHRASE"
+# allow = ["192.0.2.0/24"]       # only these sources (any system); deny = [...] drops these
+# max_pps_per_source = 200       # this system's per-source packet rate
+repeat = true
+max_peers = 20
+group_hangtime_secs = 5
+unit = true
+
+[[system]]
+name = "UPLINK"
+enabled = false                # off by default: connecting to an external network needs its operator's approval
+mode = "peer"
+listen = "0.0.0.0:54001"
+master = "master.example.org:62031"
+radio_id = 312000101
+passphrase_file = "/etc/olu/secrets/uplink"
+info = { callsign = "N0CALL", location = "Example", description = "OpenLink Universal" }
+
+[[system]]
+name = "OBP-1"
+enabled = false
+mode = "openbridge"
+listen = "0.0.0.0:62035"
+network_id = 3129100
+target = "192.0.2.10:62035"
+passphrase_file = "/etc/olu/secrets/obp1"
+
+# An IPSC link to a c-Bridge or Motorola repeater acting as IPSC master. The c-Bridge operator
+# gives you the master's address, your peer ID and the network's key (hex), if it uses one.
+[[system]]
+name = "CBRIDGE-1"
+enabled = false
+mode = "ipsc-peer"
+listen = "0.0.0.0:50001"
+master = "192.0.2.20:50000"
+peer_id = 312999
+slots = "both"
+passphrase_file = "/etc/olu/secrets/cbridge1.key"
+
+[[bridge]]
+name = "LOCAL-3100"
+[[bridge.rule]]
+system = "LOCAL"
+ts = 2
+tgid = 3100
+active = true
+timeout_secs = 0
+timer_type = "NONE"
+
+[[bridge]]
+name = "DYNAMIC-91"
+# Keyed up on TS1 TG 91 to join; 10 minutes of inactivity or TG 4000 leaves.
+[[bridge.rule]]
+system = "LOCAL"
+ts = 1
+tgid = 91
+active = false
+timeout_secs = 600
+timer_type = "ON"
+on = [91]
+off = [4000]
+
+# --- M17 -------------------------------------------------------------------------------------
+# A local M17 reflector, and a link to one module of another reflector. M17 audio is bridged
+# to other M17 systems directly, and to USRP/IAX2 through a [[cross_bridge]] (below).
+
+[[system]]
+name = "M17-LOCAL"
+mode = "m17-reflector"
+listen = "0.0.0.0:17000"
+callsign = "M17-OLU"           # designator, at most 7 characters
+modules = "ABC"
+
+[[system]]
+name = "M17-UPLINK"
+enabled = false                # off by default: linking to an external reflector needs its operator's approval
+mode = "m17-client"
+listen = "0.0.0.0:17001"
+reflector = "reflector.example.org:17000"
+callsign = "N0CALL"
+module = "C"
+
+[[m17_bridge]]
+name = "LOCAL-A"
+members = ["M17-LOCAL:A", "M17-LOCAL:B"]
+
+# --- YSF (System Fusion) ---------------------------------------------------------------------
+# A local YSF reflector for gateways (YSFGateway, hotspots), and a link to another reflector.
+
+[[system]]
+name = "YSF-LOCAL"
+mode = "ysf-reflector"
+listen = "0.0.0.0:42000"
+reflector_name = "OLU Example"   # status replies, up to 16 characters
+description = "OpenLink"         # up to 14 characters
+poll_name = "OLU"                # poll replies, up to 10 characters
+
+[[system]]
+name = "YSF-UPLINK"
+enabled = false                  # off by default: linking to an external reflector needs its operator's approval
+mode = "ysf-client"
+listen = "0.0.0.0:42001"
+reflector = "ysf.example.org:42000"
+callsign = "N0CALL"
+
+# Enable together with YSF-UPLINK (bridge members must be enabled systems):
+# [[ysf_bridge]]
+# name = "YSF-LOCAL-UPLINK"
+# members = ["YSF-LOCAL", "YSF-UPLINK"]
+
+# --- D-STAR (DExtra) -------------------------------------------------------------------------
+
+[[system]]
+name = "DSTAR-LOCAL"
+mode = "dstar-reflector"
+protocol = "dextra"            # dextra, dcs or dplus (dplus clients also need reflector_callsign)
+listen = "0.0.0.0:30001"
+callsign = "XRF999"            # up to 7 characters
+modules = "ABC"
+
+[[system]]
+name = "DSTAR-UPLINK"
+enabled = false                # off by default: linking to an external reflector needs its operator's approval
+mode = "dstar-client"
+protocol = "dextra"
+listen = "0.0.0.0:30002"
+reflector = "xrf.example.org:30001"
+callsign = "N0CALL"
+own_module = "B"
+module = "C"
+
+[[dstar_bridge]]
+name = "DSTAR-LOCAL-AB"
+members = ["DSTAR-LOCAL:A", "DSTAR-LOCAL:B"]
+
+# --- NXDN -------------------------------------------------------------------------------------
+
+[[system]]
+name = "NXDN-LOCAL"
+mode = "nxdn-reflector"
+listen = "0.0.0.0:41400"
+tg = 10200
+
+[[system]]
+name = "NXDN-UPLINK"
+enabled = false                # off by default: linking to an external reflector needs its operator's approval
+mode = "nxdn-client"
+listen = "0.0.0.0:41401"
+reflector = "nxdn.example.org:41400"
+callsign = "N0CALL"
+tg = 65000
+
+# --- P25 Phase 1 ------------------------------------------------------------------------------
+
+[[system]]
+name = "P25-LOCAL"
+mode = "p25-reflector"
+listen = "0.0.0.0:41000"
+tg = 10200
+
+[[system]]
+name = "P25-UPLINK"
+enabled = false                # off by default: linking to an external reflector needs its operator's approval
+mode = "p25-client"
+listen = "0.0.0.0:41001"
+reflector = "p25.example.org:41000"
+callsign = "N0CALL"
+tg = 10200
+
+# --- USRP (analog audio, e.g. an AllStarLink node's chan_usrp) ---------------------------------
+
+[[system]]
+name = "USRP-NODE"
+enabled = false                # point it at your own node's USRP channel, then enable
+mode = "usrp"
+listen = "127.0.0.1:34001"     # the node's rxchannel = USRP/<olu-host>:34001:32001
+remote = "127.0.0.1:32001"
+rx_gain_db = 0.0               # level adjustment on received / sent audio, -40 to 40 dB
+tx_gain_db = 0.0
+
+# --- AllStarLink node over IAX2 ----------------------------------------------------------------
+
+[[system]]
+name = "ASL-NODE"
+enabled = false                # off by default: linking to other nodes needs their owners' approval
+mode = "iax2"
+profile = "allstar"
+node = "1998"                  # your node number
+listen = "0.0.0.0:4569"
+
+[[system.call]]                # keep a link up to this node
+to = "node.example.org:4569"
+exten = "1999"
+
+[[system.call]]                # a virtual node: a second node of ours, on the same port
+to = "node.example.org:4569"
+exten = "1999"
+node = "1997"
+
+[[system.accept]]              # answer links to this node from these nodes ("*" for any)
+exten = "1998"
+from = ["1999"]
+
+# Bridge each node on its own: "ASL-NODE:1998" is node 1998's audio, "ASL-NODE:1997" node 1997's.
+# A bare "ASL-NODE" joins all of the system's nodes together; use one form or the other.
+# (Uncomment once both systems are enabled.)
+# [[analog_bridge]]
+# name = "NODE-1998"
+# members = ["ASL-NODE:1998", "USRP-NODE"]
+
+# --- EchoLink node -------------------------------------------------------------------------------
+# One EchoLink system per config. It listens on UDP 5198 (voice) and 5199 (control) and logs in to
+# the EchoLink directory over TCP 5200. The node must be registered with EchoLink under this callsign.
+# Put the password in a file (mode 0600), not in this file. Bridge it with an analog_bridge, using
+# the bare system name; it joins one bridge only.
+# [[system]]
+# name = "ECHOLINK"
+# mode = "echolink"
+# callsign = "N0CALL-L"                    # -L link or -R repeater; or a conference, "*NAME*"
+# passphrase_file = "/etc/olu/echolink-ECHOLINK.pass"
+# sysop_name = "Example Sysop"
+# location = "Anytown"
+# email = "example@example.org"
+# listen = "0.0.0.0:5198"                  # the port is fixed; the address may be changed
+# max_stations = 20
+# allow_calls = []                         # only these callsigns may connect (empty: any)
+# deny_calls = []                          # these callsigns may never connect
+# links = ["N0CALL-R", "123456"]           # stations (callsign or node number) to keep a link to
+# welcome = ""                             # text sent to a station when it connects
+# rtcp_timeout = 10                        # drop a station after this many missed 10 s heartbeats
+# servers = ["nasouth.echolink.org", "naeast.echolink.org", "servers.echolink.org", "backup.echolink.org"]
+#
+# [[analog_bridge]]
+# name = "ECHOLINK-NET"
+# members = ["ECHOLINK", "USRP-NODE"]
+
+# --- Across modes ------------------------------------------------------------------------------
+# A cross bridge transcodes between modes (M17 <-> USRP/IAX2 so far; needs the Codec2 library).
+# Members of the same mode hear each other directly. (Uncomment once the systems are enabled.)
+# [[cross_bridge]]
+# name = "M17-ALLSTAR"
+# members = ["M17-LOCAL:C", "ASL-NODE:1997"]
+# callsign = "N0CALL"           # M17 source for audio from modes without callsigns
+#
+# DMR members are SYSTEM:TS:TG, e.g. members = ["MASTER-1:1:9", "ASL-NODE:1997"]; radio_id is
+# then the DMR (and P25) source ID for audio whose source is not a number.
+# To bridge a whole DMR conference ([[bridge]]) instead, name it: members = ["bridge:NAME:TG",
+# "XRF-LINK:D"] makes the transcoder one more member of that bridge (slot 1, talkgroup TG), so
+# every system on it hears the other mode and is heard there, and its triggers still apply.
+#
+# [codecs]
+# codec2_library = "/usr/lib/x86_64-linux-gnu/libcodec2.so.1.0"   # found by name if left out
+# tcd_library = "/opt/olu/libolu_tcd.so"   # IMBE/AMBE: build it with providers/tcd/build.sh
+#
+# DVSI vocoder chips, preferred for D-STAR AMBE and AMBE+2 (not tested with a real chip yet):
+# [[codecs.dvsi]]
+# name = "thumbdv"
+# serial = "/dev/ttyUSB0"        # baud = 460800 (ThumbDV; 230400 for a DV3000 board), flow_control = true
+# [[codecs.dvsi]]
+# name = "ambeserver"
+# server = "192.0.2.10:2460"     # an AMBEserver; channels = 3 for an AMBE-3003
+#
+# P25 joins a cross bridge too (needs tcd_library); radio_id is the P25 source for audio whose
+# source is not a number:
+# radio_id = 3100001
+#
+# NXDN joins with a system name (needs tcd_library). NXDN source IDs are 16 bits: nxdn_id is used
+# for audio whose source is not a number that fits (radio_id, when it fits, if nxdn_id is unset):
+# nxdn_id = 4321
+#
+# YSF joins with a system name (needs tcd_library); calls go out in V/D mode 2 with the bridge's
+# callsign (at most 10 characters) as the gateway, and as the source when the speaker has none.
+# ysf_mode = "vw" sends Voice FR (full-rate IMBE) instead; V/D mode 1 and 2 and Voice FR are
+# all received. max_streams = N transcodes at most N streams at once (default 0: no limit).
+#
+# Level control: each talker is brought towards one speech level and soft-limited between
+# vocoders. level_dbfs sets the level (-30 to -10, default -18); level_control = false turns it
+# off. analog_highpass_hz (default 300; 0 for none) filters analog input (USRP, AllStar) first:
+# it removes CTCSS tones a node fed flat audio passes on, which vocoders turn into buzz and
+# clicks. analog_noise_reduction (default true) then turns hiss and background noise down
+# between words. With global.callsign_lookup, speakers keep their own identity across modes: a D-STAR,
+# YSF or M17 callsign goes into DMR/P25 under its RadioID number, and a DMR/P25 ID into the
+# callsign modes under its callsign (else the bridge's callsign and radio_id are used).
+
+# --- Plain IAX2 with registration -------------------------------------------------------------
+
+[[system]]
+name = "IAX-PBX"
+enabled = false
+mode = "iax2"                  # profile "plain" is the default
+node = "100"                   # caller ID number on calls we place
+listen = "0.0.0.0:4571"
+jitter_ms = 60                 # receive jitter buffer; 0 turns it off
+codecs = ["ulaw", "alaw", "gsm"] # offered, in order of preference
+
+[[system.register]]            # register with a PBX so it can call us (refreshed, released on stop)
+to = "pbx.example.org:4569"
+user = "olu"
+passphrase_env = "OLU_PBX_SECRET"
+
+[[system.trunk]]               # a PBX login for calls placed on request (weather alerts to a
+name = "office"                # page group or a phone); never dialled on its own
+to = "pbx.example.org:4569"
+user = "olu"
+passphrase_env = "OLU_PBX_SECRET"
+context = "olu-weather"        # the PBX context the numbers are dialled in
+
+[[system.peer]]                # a phone or PBX that registers with us...
+user = "desk"
+passphrase_env = "OLU_DESK_SECRET"
+
+[[system.call]]                # ...and is called wherever it registered from
+peer = "desk"
+user = "olu"
+exten = "100"
+
+[[system.accept]]              # calls from the PBX to 700
+user = "olu"
+exten = "700"
+passphrase_env = "OLU_PBX_SECRET"
+
+# --- Built-in services (docs/builtins.md) -------------------------------------------------------
+
+[[system]]
+name = "PARROT"                  # echo: key up on TG 9999 and hear yourself back
+mode = "echo"
+
+[[bridge]]
+name = "ECHO"
+[[bridge.rule]]
+system = "LOCAL"
+ts = 2
+tgid = 9999
+active = true
+timeout_secs = 0
+timer_type = "NONE"
+[[bridge.rule]]
+system = "PARROT"
+ts = 2
+tgid = 9999
+active = true
+timeout_secs = 0
+timer_type = "NONE"
+
+[[system]]
+name = "WX"
+enabled = false                  # needs a text-to-speech command and an AMBE+2 encoder (codecs)
+mode = "weather"                 # National Weather Service alerts, read aloud
+radio_id = 9990
+tts = ["/usr/local/bin/piper", "--model", "/usr/local/share/piper/en_US-lessac-medium.onnx", "--output_raw"]
+# geocoder = "https://nominatim.openstreetmap.org"   # the Weather page's place search
+[[system.area]]
+name = "Mason County"
+zones = ["WAC045"]
+tg = 10
+[[system.area.call]]             # also call a PBX with each new alert for this area
+system = "IAX-PBX"               # a plain iax2 system...
+trunk = "office"                 # ...and its trunk
+exten = "8000"                   # a page group: answers at once, played once
+kind = "page"
+[[system.area.call]]
+system = "IAX-PBX"
+trunk = "office"
+exten = "201"                    # a phone: rings up to ring_secs, then the alert is played twice
+kind = "phone"
+# ring_secs = 45                 # 5-120
+# plays = 2                      # 1-3
+
+[[system]]
+name = "ANNOUNCE"
+enabled = false                  # needs global.data_dir, a text-to-speech command and AMBE+2
+mode = "announce"                # spoken announcements, edited on the web UI's Announcements page
+radio_id = 9991                  # DMR ID they come from
+tts = ["/usr/local/bin/piper", "--model", "/usr/local/share/piper/en_US-lessac-medium.onnx", "--output_raw"]
+tts_sample_rate = 22050
+# tone = false                   # a short attention tone first
+

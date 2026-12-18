@@ -1,0 +1,9 @@
+[Unit]
+Description=OpenLink Universal soak test: one sample of olud's metrics
+After=olud.service
+
+[Service]
+Type=oneshot
+# A readonly API token (olud user token soak --role readonly), and olud's API address.
+LoadCredential=token:/etc/olu/secrets/soak.token
+ExecStart=/usr/bin/python3 /usr/local/lib/olu/olu-soak.py record --url http://127.0.0.1:8080/metrics --token-file %d/token --out /var/log/olu-soak.csv

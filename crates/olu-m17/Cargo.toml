@@ -1,0 +1,13 @@
+[package]
+name = "olu-m17"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "M17 addressing, LSF, IP framing, reflector and client for OpenLink Universal"
+
+[dependencies]
+olu-core.workspace = true
+thiserror.workspace = true
+serde.workspace = true

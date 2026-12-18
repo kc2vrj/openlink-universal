@@ -1,0 +1,15 @@
+[package]
+name = "olu-config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Versioned TOML configuration for OpenLink Universal"
+
+[dependencies]
+olu-core.workspace = true
+olu-router.workspace = true
+olu-m17.workspace = true
+serde.workspace = true
+toml.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,59 @@
+# OLU side of the IAX2 codec test (loopback only).
+#   GSM   offers only GSM; calls Asterisk, which transcodes and bridges the call to ULAW.
+#   ULAW  µ-law; registers with Asterisk as olureg and answers the bridged call on 700.
+#   S2-S3 USRP endpoints to the test stations: S2 with GSM, S3 with ULAW. A tone from S2 is
+#         encoded by OLU (GSM) and decoded by Asterisk; one from S3 the other way round.
+version = 1
+
+[api]
+listen = "127.0.0.1:18087"
+
+[[system]]
+name = "GSM"
+mode = "iax2"
+node = "101"
+listen = "127.0.0.1:4572"
+codecs = ["gsm"]
+
+[[system.call]]
+to = "127.0.0.1:4569"
+user = "olugsm"
+passphrase = "olu-gsm-secret"
+exten = "610"
+
+[[system]]
+name = "ULAW"
+mode = "iax2"
+node = "100"
+listen = "127.0.0.1:4571"
+codecs = ["ulaw"]
+
+[[system.register]]
+to = "127.0.0.1:4569"
+user = "olureg"
+passphrase = "olu-in-secret"
+
+[[system.accept]]
+user = "olu"
+exten = "700"
+passphrase = "olu-in-secret"
+
+[[system]]
+name = "S2"
+mode = "usrp"
+listen = "127.0.0.1:34302"
+remote = "127.0.0.1:32302"
+
+[[system]]
+name = "S3"
+mode = "usrp"
+listen = "127.0.0.1:34303"
+remote = "127.0.0.1:32303"
+
+[[analog_bridge]]
+name = "GSM-LEG"
+members = ["S2", "GSM"]
+
+[[analog_bridge]]
+name = "ULAW-LEG"
+members = ["ULAW", "S3"]

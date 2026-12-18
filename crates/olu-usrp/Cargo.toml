@@ -1,0 +1,13 @@
+[package]
+name = "olu-usrp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "USRP (8 kHz PCM over UDP) endpoint for OpenLink Universal"
+
+[dependencies]
+olu-core.workspace = true
+olu-codec.workspace = true
+serde.workspace = true

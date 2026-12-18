@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for saved OpenLink listener configuration
+
+[Path]
+PathChanged=/etc/olu/olu.toml
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,4 @@
+target
+.git
+interop/**/build
+*.deb

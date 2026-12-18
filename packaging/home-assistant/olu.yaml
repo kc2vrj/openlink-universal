@@ -1,0 +1,76 @@
+# Home Assistant package for olud. Put it in config/packages/ (with
+# homeassistant: packages: !include_dir_named packages in configuration.yaml),
+# or copy the sections into configuration.yaml. Replace olu.example.net:8080 with
+# olud's API address, and add to secrets.yaml:
+#
+#   olu_auth: "Bearer olt_..."          # a readonly token: olud user token homeassistant --role readonly
+#   olu_control_auth: "Bearer olt_..."  # an operator token, only for rest_command below
+#
+# The names below (M17-HUB, LOCAL2) are examples: use your own system names.
+
+# /api/v1/lastheard lists the newest call first.
+rest:
+  - resource: http://olu.example.net:8080/api/v1/topology
+    headers:
+      Authorization: !secret olu_auth
+    scan_interval: 15
+    sensor:
+      - name: "OLU systems up"
+        unique_id: olu_systems_up
+        value_template: "{{ value_json.systems | selectattr('enabled') | selectattr('up') | list | count }}"
+      - name: "OLU systems not up"
+        unique_id: olu_systems_not_up
+        value_template: "{{ value_json.systems | selectattr('enabled') | rejectattr('up') | map(attribute='name') | join(', ') or 'none' }}"
+    binary_sensor:
+      - name: "OLU M17-HUB"
+        unique_id: olu_system_m17_hub
+        device_class: connectivity
+        value_template: "{{ value_json.systems | selectattr('name', 'eq', 'M17-HUB') | map(attribute='up') | first | default(false) }}"
+
+  - resource: http://olu.example.net:8080/api/v1/calls/active
+    headers:
+      Authorization: !secret olu_auth
+    scan_interval: 5
+    sensor:
+      - name: "OLU streams on air"
+        unique_id: olu_streams_on_air
+        value_template: "{{ value_json | count }}"
+      - name: "OLU talking"
+        unique_id: olu_talking
+        value_template: "{{ value_json | map(attribute='src_callsign') | reject('none') | unique | join(', ') or 'nobody' }}"
+
+  - resource: http://olu.example.net:8080/api/v1/lastheard
+    headers:
+      Authorization: !secret olu_auth
+    scan_interval: 15
+    sensor:
+      - name: "OLU last heard"
+        unique_id: olu_last_heard
+        value_template: >-
+          {% set c = value_json | first %}{% if c %}{{ c.src_callsign or c.src }} on {{ c.system }}{% else %}nobody{% endif %}
+
+rest_command:
+  # action: rest_command.olu_system_enabled, data: { system: LOCAL2, enabled: false }
+  olu_system_enabled:
+    url: "http://olu.example.net:8080/api/v1/systems/{{ system | urlencode }}/enabled"
+    method: put
+    headers:
+      Authorization: !secret olu_control_auth
+    content_type: "application/json"
+    payload: '{"enabled": {{ enabled | lower }}}'
+
+script:
+  olu_disable_local2:
+    alias: "OLU: disable LOCAL2"
+    sequence:
+      - action: rest_command.olu_system_enabled
+        data:
+          system: LOCAL2
+          enabled: false
+  olu_enable_local2:
+    alias: "OLU: enable LOCAL2"
+    sequence:
+      - action: rest_command.olu_system_enabled
+        data:
+          system: LOCAL2
+          enabled: true

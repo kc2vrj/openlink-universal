@@ -1,0 +1,15 @@
+# A Prometheus scrape job for olud. Merge it into prometheus.yml under scrape_configs.
+#
+# /metrics needs a login unless [api] metrics_public = true. Give Prometheus a readonly API
+# token (olud user token prometheus --role readonly --config olu.toml) in a file it can read.
+scrape_configs:
+  - job_name: olu
+    scrape_interval: 15s
+    # scheme: https            # when olud has [api] tls_cert / tls_key
+    # tls_config:
+    #   ca_file: /etc/prometheus/olu-ca.pem
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/olu-token
+    static_configs:
+      - targets: ["olu.example.net:8080"]

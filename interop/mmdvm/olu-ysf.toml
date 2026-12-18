@@ -1,0 +1,26 @@
+# OLU side of the YSF repeater test: a USRP system U1 and OLU's YSF reflector YR, which
+# YSFGateway (for MMDVMHost) links to; joined by a cross bridge. Loopback only.
+version = 1
+
+[api]
+listen = "127.0.0.1:18089"
+
+[codecs]
+tcd_library = "@TCD@"
+
+[[system]]
+name = "U1"
+mode = "usrp"
+listen = "127.0.0.1:34461"
+remote = "127.0.0.1:32461"
+
+[[system]]
+name = "YR"
+mode = "ysf-reflector"
+listen = "127.0.0.1:42120"
+reflector_name = "OLU"
+
+[[cross_bridge]]
+name = "Y"
+members = ["U1", "YR"]
+callsign = "N0OLU"

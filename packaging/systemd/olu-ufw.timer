@@ -1,0 +1,9 @@
+[Unit]
+Description=Reconcile OpenLink listener firewall rules and peer addresses
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target

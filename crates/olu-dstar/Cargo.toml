@@ -1,0 +1,13 @@
+[package]
+name = "olu-dstar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "D-STAR network frames, header CRC, DExtra reflector and client for OpenLink Universal"
+
+[dependencies]
+olu-core.workspace = true
+thiserror.workspace = true
+serde.workspace = true

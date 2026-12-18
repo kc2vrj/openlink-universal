@@ -1,0 +1,39 @@
+# OLU side of the cross-mode D-STAR test: a USRP system U1, OLU's DExtra reflector XRF (module A)
+# for a test station, and a DExtra client link XUP to urfd module C, all on one cross bridge.
+# D-STAR AMBE comes from the tcd provider (@TCD@, built with providers/tcd/build.sh). Loopback only.
+version = 1
+
+[api]
+listen = "127.0.0.1:18084"
+
+[codecs]
+tcd_library = "@TCD@"
+
+[[system]]
+name = "U1"
+mode = "usrp"
+listen = "127.0.0.1:34421"
+remote = "127.0.0.1:32421"
+
+[[system]]
+name = "XRF"
+mode = "dstar-reflector"
+protocol = "dextra"
+listen = "127.0.0.1:30111"
+callsign = "XRF990"
+modules = "A"
+
+[[system]]
+name = "XUP"
+mode = "dstar-client"
+protocol = "dextra"
+listen = "127.0.0.1:30112"
+reflector = "127.0.0.1:31001"
+callsign = "N0OLU"
+own_module = "B"
+module = "C"
+
+[[cross_bridge]]
+name = "Z"
+members = ["U1", "XRF:A", "XUP:C"]
+callsign = "N0OLU"

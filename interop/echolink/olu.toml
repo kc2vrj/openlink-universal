@@ -1,0 +1,32 @@
+# OLU for the EchoLink interop test (run.sh fills in @RUN@).
+#   ECHOLINK  node N0CALL-R (900001) on 127.0.0.1:5198/5199; the directory is fakedir.py.
+#             rtcp_timeout = 2: a silent station is dropped after two heartbeat intervals (20 s).
+#   S2        USRP endpoint to the test station on OLU's side, bridged with the node.
+version = 1
+
+[api]
+listen = "127.0.0.1:18087"
+users_file = "@RUN@/users.toml"
+
+[[system]]
+name = "ECHOLINK"
+mode = "echolink"
+listen = "127.0.0.1:5198"
+callsign = "N0CALL-R"
+passphrase_file = "@RUN@/echolink.pass"
+sysop_name = "OLU Kit"
+location = "Loopback"
+email = "kit@example.invalid"
+welcome = "OLU EchoLink interop test"
+rtcp_timeout = 2
+servers = ["127.0.0.1:5200"]
+
+[[system]]
+name = "S2"
+mode = "usrp"
+listen = "127.0.0.1:34302"
+remote = "127.0.0.1:32302"
+
+[[analog_bridge]]
+name = "EL"
+members = ["ECHOLINK", "S2"]

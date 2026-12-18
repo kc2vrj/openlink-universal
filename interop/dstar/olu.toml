@@ -1,0 +1,29 @@
+# OLU side of the D-STAR interop test (@PROTO@): reflector XRF (modules A, B) and a client link
+# XUP to urfd module C, bridged XRF:A <-> XUP:C. Loopback only.
+version = 1
+
+[api]
+listen = "127.0.0.1:18083"
+
+[[system]]
+name = "XRF"
+mode = "dstar-reflector"
+protocol = "@PROTO@"
+listen = "127.0.0.1:30101"
+callsign = "XRF990"
+modules = "AB"
+
+[[system]]
+name = "XUP"
+mode = "dstar-client"
+protocol = "@PROTO@"
+listen = "127.0.0.1:30102"
+reflector = "127.0.0.1:@URFD_PORT@"
+callsign = "N0OLU"
+own_module = "B"
+module = "C"
+@REFLCALL@
+
+[[dstar_bridge]]
+name = "XRF-A_URFD-C"
+members = ["XRF:A", "XUP:C"]

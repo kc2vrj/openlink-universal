@@ -1,0 +1,99 @@
+# OLU side of the IAX2 interop test (loopback only).
+#   ASL    AllStar nodes 1998 and 1997 (a virtual node on the same system and port): both link
+#          to app_rpt node 1999; 1998 also accepts links from it. Bridged node by node.
+#   PLAIN  plain IAX2: registers with Asterisk (olureg) and Asterisk registers with it (astreg);
+#          calls Asterisk's Echo() test at its registered address (MD5 auth), answers Asterisk on 700.
+#   S2-S4  USRP endpoints to the test stations. Echo() answers while the caller is still talking,
+#          so the plain test sends from S4 (bridge PLAIN-TX) and listens on S3 (bridge PLAIN-RX).
+version = 1
+
+[api]
+listen = "127.0.0.1:18087"
+
+[[system]]
+name = "ASL"
+mode = "iax2"
+profile = "allstar"
+node = "1998"
+listen = "127.0.0.1:4570"
+
+[[system.call]]
+to = "127.0.0.1:4569"
+exten = "1999"
+
+[[system.call]]
+to = "127.0.0.1:4569"
+exten = "1999"
+node = "1997"
+
+[[system.accept]]
+exten = "1998"
+from = ["1999"]
+
+[[system]]
+name = "PLAIN"
+mode = "iax2"
+node = "100"
+listen = "127.0.0.1:4571"
+
+# Asterisk registers as astreg; the Echo() call goes wherever it registered from.
+[[system.peer]]
+user = "astreg"
+passphrase = "ast-reg-secret"
+
+[[system.call]]
+peer = "astreg"
+user = "olutest"
+passphrase = "olu-test-secret"
+exten = "600"
+
+# And OLU registers with Asterisk, which calls it back on 700 (IAX2/olureg/700).
+[[system.register]]
+to = "127.0.0.1:4569"
+user = "olureg"
+passphrase = "olu-in-secret"
+
+[[system.accept]]
+user = "olu"
+exten = "700"
+passphrase = "olu-in-secret"
+
+[[system]]
+name = "S2"
+mode = "usrp"
+listen = "127.0.0.1:34302"
+remote = "127.0.0.1:32302"
+
+[[system]]
+name = "S3"
+mode = "usrp"
+listen = "127.0.0.1:34303"
+remote = "127.0.0.1:32303"
+
+[[system]]
+name = "S4"
+mode = "usrp"
+listen = "127.0.0.1:34304"
+remote = "127.0.0.1:32304"
+
+[[system]]
+name = "S5"
+mode = "usrp"
+listen = "127.0.0.1:34305"
+remote = "127.0.0.1:32305"
+
+[[analog_bridge]]
+name = "ALLSTAR"
+members = ["ASL:1998", "S2"]
+
+[[analog_bridge]]
+name = "VNODE"
+members = ["ASL:1997", "S5"]
+
+[[analog_bridge]]
+name = "PLAIN-TX"
+members = ["S4", "PLAIN"]
+
+[[analog_bridge]]
+name = "PLAIN-RX"
+members = ["PLAIN", "S3"]

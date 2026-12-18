@@ -1,0 +1,33 @@
+# OLU side of the YSF interop test. Loopback only.
+#   YGW  - reflector that YSFGateway links to (not bridged)
+#   YREF - reflector bridged to YUP, a client link to YSFParrot
+version = 1
+
+[api]
+listen = "127.0.0.1:18082"
+
+[[system]]
+name = "YGW"
+mode = "ysf-reflector"
+listen = "127.0.0.1:42110"
+reflector_name = "OLU GW TEST"
+description = "Loopback"
+poll_name = "OLU"
+
+[[system]]
+name = "YREF"
+mode = "ysf-reflector"
+listen = "127.0.0.1:42100"
+reflector_name = "OLU REF TEST"
+poll_name = "OLUREF"
+
+[[system]]
+name = "YUP"
+mode = "ysf-client"
+listen = "127.0.0.1:42101"
+reflector = "127.0.0.1:42012"
+callsign = "N0OLU"
+
+[[ysf_bridge]]
+name = "REF-PARROT"
+members = ["YREF", "YUP"]

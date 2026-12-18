@@ -1,0 +1,72 @@
+OpenLink Universal
+Copyright (C) 2026 the OpenLink Universal authors. Licensed under GPL-3.0-or-later (see LICENSE).
+
+OpenLink Universal is an original implementation. It is written to interoperate with, and was
+checked against, the following projects. Thanks to their authors.
+
+- HBLink3 (HBLink-org/hblink3, GPL-3.0): reference for Homebrew/OpenBridge behaviour and
+  conference-bridge routing semantics, and an interoperability test partner. Its sample
+  configuration files are included unmodified as migration test fixtures
+  (crates/olu-migrate/tests/fixtures/).
+- DMRlink by Cortney T. Buffington N0MJS (n0mjs710/DMRlink, GPL-3.0) and dmr_utils (n0mjs710/dmr_utils,
+  GPL-3.0): reference for the IPSC protocol (packet types, registration, peer lists,
+  authentication and the voice packet layout) and an interoperability test partner. The voice
+  packets in crates/olu-dmr/src/ipsc/template.rs come from its over-the-air recording of
+  Motorola equipment (template.bin).
+- MMDVMHost by Jonathan Naylor G4KLX (g4klx/MMDVMHost, GPL-2.0-or-later): reference for DMR
+  network packet layout; its encoder produced the LC test vectors in
+  crates/olu-dmr/tests/fixtures/lc_reference_vectors.txt. The cross-mode DMR test compiles its DMR
+  classes from a checkout outside the repository to check (and build) voice bursts, and the
+  repeater tests run MMDVMHost, DMRGateway (g4klx/DMRGateway, GPL-2.0-or-later), YSFGateway,
+  NXDNGateway and P25Gateway, built outside the repository, against OLU's modem emulator; the NXDN
+  repeater test compiles MMDVMHost's NXDN classes (and reads its scrambling table) from that
+  checkout to check and build NXDN frames, the YSF repeater test its YSF classes (with its IMBE
+  FEC) to check YSF frames, and the P25 repeater test its P25 classes to check and build P25
+  Phase 1 frames.
+- urfd by Thomas Early N7TAE (n7tae/urfd, GPL-3.0): reference for the M17 IP reflector exchange and
+  an interoperability test partner; its YSF V/D mode 2 voice conversion, compiled from a checkout
+  outside the repository, extracts and builds voice in the YSF repeater test, and documents the
+  voice channel layout OLU implements.
+- libm17 (M17-Project/libm17, GPL-2.0) and M17Gateway by Jonathan Naylor G4KLX (g4klx/M17Gateway,
+  GPL-2.0-or-later): references for M17 addressing and the client side of the reflector exchange.
+- YSFClients by Jonathan Naylor G4KLX (g4klx/YSFClients, GPL-2.0-or-later): reference for YSF
+  network framing and FICH coding. Its FICH code produced the test vectors in
+  crates/olu-ysf/tests/fixtures/fich_reference_vectors.txt. Its YSFGateway and YSFParrot are
+  interoperability test partners.
+- DStarGateway by Jonathan Naylor G4KLX (g4klx/DStarGateway, GPL-2.0-or-later): reference for the
+  DExtra, DCS and DPlus packet layouts. Its checksum code produced the vectors in
+  crates/olu-dstar/tests/fixtures/header_crc_reference_vectors.txt. urfd is the DExtra
+  interoperability test partner.
+- NXDNClients by Jonathan Naylor G4KLX (g4klx/NXDNClients, GPL-2.0-or-later): reference for the
+  NXDN reflector network packets; NXDNGateway and NXDNParrot are the NXDN interoperability test
+  partners.
+- P25Clients by Jonathan Naylor G4KLX (g4klx/P25Clients, GPL-2.0-or-later) and MMDVMHost's P25
+  network code: reference for the P25 network record layout. P25Gateway and P25Parrot are the P25
+  interoperability test partners.
+- AllStarLink app_rpt (AllStarLink/app_rpt, GPL-2.0) on Asterisk (GPL-2.0): chan_usrp is the
+  reference for the USRP packet format, app_rpt for the AllStar link conventions over IAX2 (and
+  for the network's HTTP node registration and DNS node lookup, used by AllStar hubs), and
+  Asterisk's chan_iax2 for IAX2 behaviour beyond RFC 5456. Asterisk and an app_rpt node are the
+  USRP and IAX2 interoperability test partners. The GSM 06.10 library Asterisk ships (by
+  Jutta Degener and Carsten Bormann, Technische Universitaet Berlin) was built outside the
+  repository as a bit-exactness oracle for OLU's GSM codec, which is written from ETSI EN 300 961.
+- EchoLink protocol behaviour referenced from the AllStarLink EchoLink channel driver
+  (AllStarLink/app_rpt, GPL-2.0), the EchoLink interoperability test partner; no code copied.
+- Codec2 by David Rowe VK5DGR and contributors (drowe67/codec2, LGPL-2.1): the Codec2 provider
+  loads the Codec2 shared library at run time (nothing of it is copied into OLU); its c2enc and
+  c2dec tools, built outside the repository, are the reference in the Codec2 and cross-mode tests.
+- DroidStar by Doug McLain (nostar/DroidStar, GPL-3.0-or-later): its YSF Voice FR code (IMBE FEC and
+  interleave), extracted from a checkout outside the repository at build time, puts IMBE into
+  and takes it out of YSF frames in the YSF Voice FR repeater test. Its serial AMBE code is, with
+  xlxd's ambed below, the reference for the DVSI chip packet format OLU's DVSI provider uses.
+- xlxd by Jean-Luc Deltombe LX3JL (LX3JL/xlxd, GPL-3.0): its ambed
+  (USB-3000/3003 interfaces) is a reference for the DVSI packet format and channel setup.
+- tcd by Thomas A. Early N7TAE and contributors (nostar/tcd, GPL-3.0), with the IMBE vocoder by
+  Pavel Yazev and mbelib-derived code: the `tcd` provider loads the operator's own build of its
+  vocoders through providers/tcd/olu_tcd.cpp; nothing of tcd is in OLU's repository.
+- mbelib (the mbelib Author; szechyjs/mbelib, ISC): built outside the
+  repository as the independent IMBE/AMBE+2 decoder in the cross-mode tests.
+- DSD (the DSD Author; szechyjs/dsd, ISC): the cross-mode tests read its D-STAR and DMR
+  interleave tables from a checkout outside the repository to check AMBE frames independently.
+- DMR forward error correction follows ETSI TS 102 361-1. M17 framing, addressing and CRC follow the
+  M17 Protocol Specification (M17 Project); the CRC and address test vectors come from it.

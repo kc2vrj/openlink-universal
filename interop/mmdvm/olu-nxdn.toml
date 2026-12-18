@@ -1,0 +1,27 @@
+# OLU side of the NXDN repeater test: a USRP system U1 and OLU's NXDN reflector NXR (TG 10200),
+# which NXDNGateway (for MMDVMHost) links to; joined by a cross bridge. Loopback only.
+version = 1
+
+[api]
+listen = "127.0.0.1:18088"
+
+[codecs]
+tcd_library = "@TCD@"
+
+[[system]]
+name = "U1"
+mode = "usrp"
+listen = "127.0.0.1:34451"
+remote = "127.0.0.1:32451"
+
+[[system]]
+name = "NXR"
+mode = "nxdn-reflector"
+listen = "127.0.0.1:41410"
+tg = 10200
+
+[[cross_bridge]]
+name = "N"
+members = ["U1", "NXR"]
+radio_id = 3100001
+nxdn_id = 4321

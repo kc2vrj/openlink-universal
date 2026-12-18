@@ -1,0 +1,26 @@
+# OLU side of the P25 repeater test: a USRP system U1 and OLU's P25 reflector PR (TG 10200),
+# which P25Gateway (for MMDVMHost) links to; joined by a cross bridge. Loopback only.
+version = 1
+
+[api]
+listen = "127.0.0.1:18091"
+
+[codecs]
+tcd_library = "@TCD@"
+
+[[system]]
+name = "U1"
+mode = "usrp"
+listen = "127.0.0.1:34481"
+remote = "127.0.0.1:32481"
+
+[[system]]
+name = "PR"
+mode = "p25-reflector"
+listen = "127.0.0.1:41020"
+tg = 10200
+
+[[cross_bridge]]
+name = "P"
+members = ["U1", "PR"]
+radio_id = 3100001

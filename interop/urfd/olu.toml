@@ -1,0 +1,25 @@
+# OLU side of the urfd interop test: reflector REF (modules A, B) and a client link UP to urfd
+# module C, bridged REF:A <-> UP:C. Loopback only.
+version = 1
+
+[api]
+listen = "127.0.0.1:18081"
+
+[[system]]
+name = "REF"
+mode = "m17-reflector"
+listen = "127.0.0.1:17200"
+callsign = "M17-OLU"
+modules = "AB"
+
+[[system]]
+name = "UP"
+mode = "m17-client"
+listen = "127.0.0.1:17201"
+reflector = "127.0.0.1:17100"
+callsign = "N0OLU"
+module = "C"
+
+[[m17_bridge]]
+name = "REF-A_URFD-C"
+members = ["REF:A", "UP:C"]

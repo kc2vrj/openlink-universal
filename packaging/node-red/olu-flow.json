@@ -1,0 +1,413 @@
+[
+  {
+    "id": "olu.tab",
+    "type": "tab",
+    "label": "OpenLink Universal",
+    "info": "Status, calls and control for olud through its management API. Settings come from environment variables: see docs/integrations.md in the OpenLink repository."
+  },
+  {
+    "id": "olu.poll1",
+    "type": "inject",
+    "z": "olu.tab",
+    "name": "every 15 s",
+    "x": 130,
+    "y": 80,
+    "wires": [
+      [
+        "olu.get1"
+      ]
+    ],
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "15",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date"
+  },
+  {
+    "id": "olu.get1",
+    "type": "function",
+    "z": "olu.tab",
+    "name": "GET topology",
+    "x": 310,
+    "y": 80,
+    "wires": [
+      [
+        "olu.http1"
+      ]
+    ],
+    "func": "msg.method = \"GET\";\nmsg.url = env.get(\"OLU_URL\") + \"/api/v1/topology\";\nmsg.headers = { Authorization: \"Bearer \" + env.get(\"OLU_TOKEN\") };\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "olu.http1",
+    "type": "http request",
+    "z": "olu.tab",
+    "name": "olud API",
+    "x": 490,
+    "y": 80,
+    "wires": [
+      [
+        "olu.sum1"
+      ]
+    ],
+    "method": "use",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": []
+  },
+  {
+    "id": "olu.sum1",
+    "type": "function",
+    "z": "olu.tab",
+    "name": "systems up",
+    "x": 670,
+    "y": 80,
+    "wires": [
+      [
+        "olu.dbg1"
+      ]
+    ],
+    "func": "if (msg.statusCode !== 200) {\n    node.status({ fill: \"red\", shape: \"ring\", text: \"HTTP \" + msg.statusCode });\n    return null;\n}\nconst running = msg.payload.systems.filter((s) => s.enabled);\nconst down = running.filter((s) => !s.up).map((s) => s.name);\nmsg.payload = { up: running.length - down.length, running: running.length, down: down };\nflow.set(\"systems\", msg.payload);\nnode.status({ fill: down.length ? \"red\" : \"green\", shape: \"dot\", text: `${msg.payload.up} / ${running.length} up` });\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "olu.dbg1",
+    "type": "debug",
+    "z": "olu.tab",
+    "name": "systems",
+    "x": 850,
+    "y": 80,
+    "wires": [],
+    "active": false,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto"
+  },
+  {
+    "id": "olu.poll2",
+    "type": "inject",
+    "z": "olu.tab",
+    "name": "every 15 s",
+    "x": 130,
+    "y": 140,
+    "wires": [
+      [
+        "olu.get2"
+      ]
+    ],
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "15",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date"
+  },
+  {
+    "id": "olu.get2",
+    "type": "function",
+    "z": "olu.tab",
+    "name": "GET calls/active",
+    "x": 320,
+    "y": 140,
+    "wires": [
+      [
+        "olu.http2"
+      ]
+    ],
+    "func": "msg.method = \"GET\";\nmsg.url = env.get(\"OLU_URL\") + \"/api/v1/calls/active\";\nmsg.headers = { Authorization: \"Bearer \" + env.get(\"OLU_TOKEN\") };\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "olu.http2",
+    "type": "http request",
+    "z": "olu.tab",
+    "name": "olud API",
+    "x": 490,
+    "y": 140,
+    "wires": [
+      [
+        "olu.sum2"
+      ]
+    ],
+    "method": "use",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": []
+  },
+  {
+    "id": "olu.sum2",
+    "type": "function",
+    "z": "olu.tab",
+    "name": "on air",
+    "x": 670,
+    "y": 140,
+    "wires": [
+      [
+        "olu.dbg2"
+      ]
+    ],
+    "func": "if (msg.statusCode !== 200) {\n    node.status({ fill: \"red\", shape: \"ring\", text: \"HTTP \" + msg.statusCode });\n    return null;\n}\nmsg.payload = msg.payload.map((c) => ({ from: c.src_callsign || c.src, system: c.system, mode: c.protocol, where: c.module || (c.slot ? \"TS\" + c.slot : \"\") }));\nflow.set(\"onair\", msg.payload);\nnode.status({ fill: msg.payload.length ? \"green\" : \"grey\", shape: \"dot\", text: msg.payload.length + \" on air\" });\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "olu.dbg2",
+    "type": "debug",
+    "z": "olu.tab",
+    "name": "on air",
+    "x": 850,
+    "y": 140,
+    "wires": [],
+    "active": false,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto"
+  },
+  {
+    "id": "olu.wscfg",
+    "type": "websocket-client",
+    "path": "${OLU_EVENTS_URL}",
+    "tls": "",
+    "wholemsg": "false",
+    "hb": "30",
+    "subprotocol": "",
+    "headers": []
+  },
+  {
+    "id": "olu.ws",
+    "type": "websocket in",
+    "z": "olu.tab",
+    "name": "olud events",
+    "x": 140,
+    "y": 220,
+    "wires": [
+      [
+        "olu.ev"
+      ]
+    ],
+    "server": "",
+    "client": "olu.wscfg"
+  },
+  {
+    "id": "olu.ev",
+    "type": "function",
+    "z": "olu.tab",
+    "name": "calls",
+    "x": 330,
+    "y": 220,
+    "wires": [
+      [
+        "olu.dbg3"
+      ]
+    ],
+    "func": "const e = JSON.parse(msg.payload);\nif (e.kind !== \"call_start\" && e.kind !== \"call_end\") return null;\nconst c = e.data;\nmsg.topic = e.kind;\nmsg.payload = {\n    event: e.kind === \"call_start\" ? \"start\" : \"end\",\n    from: c.src_callsign || c.src,\n    to: c.dst_callsign || c.dst,\n    system: c.system,\n    mode: c.protocol,\n    where: c.module || (c.slot ? \"TS\" + c.slot : \"\"),\n    seconds: c.duration_ms == null ? null : c.duration_ms / 1000,\n};\nflow.set(\"lastcall\", msg.payload);\nnode.status({ fill: \"green\", shape: \"dot\", text: `${msg.payload.from} ${msg.payload.event} on ${c.system}` });\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "olu.dbg3",
+    "type": "debug",
+    "z": "olu.tab",
+    "name": "calls",
+    "x": 510,
+    "y": 220,
+    "wires": [],
+    "active": false,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto"
+  },
+  {
+    "id": "olu.off",
+    "type": "inject",
+    "z": "olu.tab",
+    "name": "Disable LOCAL2",
+    "x": 140,
+    "y": 300,
+    "wires": [
+      [
+        "olu.put"
+      ]
+    ],
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "{\"system\":\"LOCAL2\",\"enabled\":false}",
+    "payloadType": "json"
+  },
+  {
+    "id": "olu.on",
+    "type": "inject",
+    "z": "olu.tab",
+    "name": "Enable LOCAL2",
+    "x": 140,
+    "y": 340,
+    "wires": [
+      [
+        "olu.put"
+      ]
+    ],
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "{\"system\":\"LOCAL2\",\"enabled\":true}",
+    "payloadType": "json"
+  },
+  {
+    "id": "olu.put",
+    "type": "function",
+    "z": "olu.tab",
+    "name": "PUT enabled",
+    "x": 340,
+    "y": 320,
+    "wires": [
+      [
+        "olu.http3"
+      ]
+    ],
+    "func": "msg.method = \"PUT\";\nmsg.url = env.get(\"OLU_URL\") + \"/api/v1/systems/\" + encodeURIComponent(msg.payload.system) + \"/enabled\";\nmsg.headers = { Authorization: \"Bearer \" + env.get(\"OLU_CONTROL_TOKEN\"), \"Content-Type\": \"application/json\" };\nmsg.payload = { enabled: msg.payload.enabled };\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "olu.http3",
+    "type": "http request",
+    "z": "olu.tab",
+    "name": "olud API",
+    "x": 510,
+    "y": 320,
+    "wires": [
+      [
+        "olu.res"
+      ]
+    ],
+    "method": "use",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": []
+  },
+  {
+    "id": "olu.res",
+    "type": "function",
+    "z": "olu.tab",
+    "name": "result",
+    "x": 670,
+    "y": 320,
+    "wires": [
+      [
+        "olu.dbg4"
+      ]
+    ],
+    "func": "if (msg.statusCode === 200) {\n    node.status({ fill: \"green\", shape: \"dot\", text: (msg.payload.changes || []).join(\", \") || \"no change\" });\n} else {\n    node.status({ fill: \"red\", shape: \"ring\", text: \"HTTP \" + msg.statusCode + \": \" + (msg.payload && msg.payload.error) });\n}\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "olu.dbg4",
+    "type": "debug",
+    "z": "olu.tab",
+    "name": "control",
+    "x": 850,
+    "y": 320,
+    "wires": [],
+    "active": false,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto"
+  }
+]

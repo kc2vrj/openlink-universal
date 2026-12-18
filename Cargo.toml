@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/kc2vrj/openlink-universal"
+rust-version = "1.85"
+
+[workspace.dependencies]
+olu-core = { path = "crates/olu-core" }
+olu-codec = { path = "crates/olu-codec" }
+olu-dmr = { path = "crates/olu-dmr" }
+olu-m17 = { path = "crates/olu-m17" }
+olu-ysf = { path = "crates/olu-ysf" }
+olu-dstar = { path = "crates/olu-dstar" }
+olu-nxdn = { path = "crates/olu-nxdn" }
+olu-p25 = { path = "crates/olu-p25" }
+olu-usrp = { path = "crates/olu-usrp" }
+olu-echolink = { path = "crates/olu-echolink" }
+flate2 = "1"
+olu-iax2 = { path = "crates/olu-iax2" }
+olu-router = { path = "crates/olu-router" }
+olu-config = { path = "crates/olu-config" }
+olu-migrate = { path = "crates/olu-migrate" }
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+sha2 = "0.10"
+sha1 = "0.10"
+md-5 = "0.10"
+hmac = "0.12"
+rand = "0.8"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+axum = { version = "0.7", features = ["ws"] }
+axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "http1", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+argon2 = { version = "0.5", features = ["std"] }
+toml_edit = "0.22"
+libc = "0.2"
+ratatui = "0.29"
+ureq = { version = "2.12", default-features = false, features = ["tls", "json"] }
