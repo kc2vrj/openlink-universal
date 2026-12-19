@@ -10,6 +10,8 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${1:-$ROOT/target/debian}"
 cd "$ROOT"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+# Debian's tilde sorts prereleases before their stable version.
+VERSION="${VERSION/-/\~}"
 ARCH="$(dpkg --print-architecture)"
 cargo build --release --locked -p olud -p olu-tui
 TARGET="$(realpath -m "${CARGO_TARGET_DIR:-target}")"
