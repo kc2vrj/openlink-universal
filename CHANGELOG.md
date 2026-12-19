@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added opt-in D-STAR GPS-A forwarding to APRS-IS from selected direct RF gateways.
+
 ## 1.1.0-beta.1
 
 - Added interactive and non-interactive setup with `olud init`. Setup validates the configuration

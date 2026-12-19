@@ -6,6 +6,7 @@ pub mod client;
 pub mod dcs;
 pub mod dextra;
 pub mod dplus;
+pub mod dprs;
 pub mod dsvt;
 pub mod header;
 pub mod link;

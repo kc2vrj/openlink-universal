@@ -67,6 +67,28 @@ pub fn rename_system(doc: &mut toml_edit::DocumentMut, old: &str, new: &str) -> 
             }
         }
     }
+    let dprs_sources = doc.get_mut("global")
+        .and_then(|g| g.as_table_like_mut())
+        .and_then(|g| g.get_mut("dprs"))
+        .and_then(|dprs| dprs.as_table_like_mut())
+        .and_then(|dprs| dprs.get_mut("source"));
+    if let Some(sources) = dprs_sources {
+        let mut rename = |value: Option<&mut toml_edit::Value>| {
+            if let Some(value) = value.filter(|v| v.as_str() == Some(old)) {
+                set_str(value, new);
+                changed.push("D-PRS source".into());
+            }
+        };
+        if let Some(rows) = sources.as_array_of_tables_mut() {
+            for row in rows.iter_mut() {
+                rename(row.get_mut("system").and_then(|item| item.as_value_mut()));
+            }
+        } else if let Some(rows) = sources.as_array_mut() {
+            for row in rows.iter_mut().filter_map(|row| row.as_inline_table_mut()) {
+                rename(row.get_mut("system"));
+            }
+        }
+    }
     changed.dedup();
     Ok(changed)
 }
@@ -76,6 +98,10 @@ mod tests {
     use super::*;
 
     const DOC: &str = r#"version = 1
+
+[[global.dprs.source]]
+system = "XLX020-D" # D-PRS ingress
+
 # the D-STAR link
 [[system]]
 name = "XLX020-D"   # keep this comment
@@ -123,6 +149,7 @@ members = ["bridge:XLX020-D:31340", "XLX020-D:D", "HUB:41001"]
         assert!(s.contains("name = \"XRF020-D\"   # keep this comment"), "{s}");
         assert!(s.contains("system = \"XRF020-D\"") && s.contains("system = \"XLX020-DX\""), "{s}");
         assert!(s.contains(r#"members = ["DSTAR-DEXTRA:S", "XRF020-D:S", "XLX020-DX:S"]"#), "{s}");
+        assert!(s.contains("system = \"XRF020-D\" # D-PRS ingress"), "{s}");
         // "bridge:NAME" names a talkgroup bridge, not a system.
         assert!(s.contains(r#"members = ["bridge:XLX020-D:31340", "XRF020-D:D", "HUB:41001"]"#), "{s}");
         assert!(s.contains("name = \"XLX020-DX\""));

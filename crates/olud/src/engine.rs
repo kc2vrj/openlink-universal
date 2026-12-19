@@ -76,6 +76,7 @@ pub(crate) struct Routers {
     m17: PassLeg<olu_m17::StreamFrame>,
     ysf: PassLeg<olu_ysf::DataFrame>,
     dstar: PassLeg<olu_dstar::DvFrame>,
+    dprs: Option<mpsc::Sender<crate::dprs::Report>>,
     nxdn: PassLeg<olu_nxdn::DataFrame>,
     p25: PassLeg<olu_p25::DataFrame>,
     analog: PassLeg<olu_core::PcmFrame>,
@@ -353,12 +354,21 @@ pub(crate) async fn start(cfg: Config, status: Shared) -> Result<Engine> {
     let (idle, idle_rx) = mpsc::channel::<announce::IdleQuery>(8);
     let router = Router::new(dmr_specs(&cfg), cfg.bridge_specs(), Instant::now())?;
     tasks.spawn(crate::router_task(router, dmr_rx, idle_rx, dmr_ctl_rx, status.clone(), shutdown_rx.clone()));
+    let dprs = if let Some(dprs) = cfg.global.dprs.clone() {
+        let passcode = crate::control::blocking_io(|| dprs.read_passcode())?;
+        let (tx, rx) = mpsc::channel(32);
+        tasks.spawn(crate::dprs::task(dprs, passcode, rx, shutdown_rx.clone()));
+        Some(tx)
+    } else {
+        None
+    };
     let routers = Routers {
         dmr,
         dmr_ctl,
         idle,
         m17: pass(&mut tasks, "m17", cfg.m17_bridge_specs(), Duration::from_secs(1), &status, &shutdown_rx),
         ysf: pass(&mut tasks, "ysf", cfg.ysf_bridge_specs(), Duration::from_millis(1500), &status, &shutdown_rx),
+        dprs,
         dstar: pass(&mut tasks, "dstar", cfg.dstar_bridge_specs(), Duration::from_secs(1), &status, &shutdown_rx),
         nxdn: pass(&mut tasks, "nxdn", cfg.nxdn_bridge_specs(), Duration::from_millis(1500), &status, &shutdown_rx),
         p25: pass(&mut tasks, "p25", cfg.p25_bridge_specs(), Duration::from_millis(1500), &status, &shutdown_rx),
@@ -568,7 +578,11 @@ impl<'a> Ctx<'a> {
             self.insert_status(&s.name, mode, Some(local), "starting");
             let rx = r.dstar.join(&s.name);
             self.started(s, mode, Some(local));
-            return Ok((tokio::spawn(dstar::system_task(s.name.clone(), sock, machine, link_remote, rx, r.dstar.to.clone(), status.clone(), stop)), Fam::Dstar, Some(local)));
+            let dprs = match (&machine, &self.cfg.global.dprs, &r.dprs) {
+                (dstar::DstarMachine::Reflector(_), Some(cfg), Some(out)) => crate::dprs::Tap::new(cfg, &s.name, out.clone()),
+                _ => None,
+            };
+            return Ok((tokio::spawn(dstar::system_task(s.name.clone(), sock, machine, link_remote, rx, r.dstar.to.clone(), status.clone(), dprs, stop)), Fam::Dstar, Some(local)));
         }
         if s.mode.is_nxdn() {
             let (machine, mode) = match &s.mode {

@@ -3,6 +3,7 @@
 
 pub mod analysis;
 pub mod announce;
+mod dprs;
 pub mod dstarlinks;
 pub mod talkgroups;
 pub mod handover;
