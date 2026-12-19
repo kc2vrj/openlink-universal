@@ -10,6 +10,8 @@ jobs:
           components: clippy
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: MSRV check (Rust 1.85)
+        run: cargo +1.85 check --workspace
       - name: Privacy scrub check
         run: |
           if [ -n "${PRIVACY_DENY_LIST}" ]; then
@@ -34,3 +36,43 @@ jobs:
         run: |
           bash packaging/deb/build.sh /tmp/olu-deb
           bash packaging/deb/smoke.sh /tmp/olu-deb/olu_*.deb
+  hblink3-interop:
+    runs-on: ubuntu-latest
+    container: python:2.7
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install HBLink3 and dmr_utils3
+        run: |
+          git clone --depth 1 https://github.com/HBLink-org/hblink3.git /tmp/hblink3
+          cd /tmp/hblink3
+          git checkout 1db27305c290 2>/dev/null || true
+          pip install -r requirements.txt 2>/dev/null || pip install dmr_utils3==0.1.31 twisted 2>&1 | tail -2
+      - name: Build olud and fake_repeater
+        run: |
+          cargo build --release --locked -p olud
+          cargo build --release --locked --example fake_repeater
+      - name: Run HBLink3 interop
+        run: |
+          HBLINK_DIR=/tmp/hblink3 PYTHON=python interop/hblink3/run.sh
+  release:
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, debian-package]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Debian packaging tools
+        run: apt-get update -qq && apt-get install -y --no-install-recommends dpkg-dev binutils
+      - name: Build Debian package
+        shell: bash
+        run: bash packaging/deb/build.sh /tmp/olu-deb
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v1
+        if: github.repository_owner == 'kc2vrj'
+        with:
+          files: /tmp/olu-deb/olu_*.deb
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
