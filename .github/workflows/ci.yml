@@ -58,8 +58,8 @@ jobs:
           pip install --quiet -r requirements.txt || pip install --quiet dmr_utils3==0.1.31 twisted
       - name: Build olud and fake_repeater
         run: |
-          cargo build --release --locked -p olud
-          cargo build --release --locked --example fake_repeater
+          cargo build --locked -p olud
+          cargo build --locked --example fake_repeater
       - name: Run HBLink3 interop
         run: |
           HBLINK_DIR=/tmp/hblink3 PYTHON=python3 interop/hblink3/run.sh
