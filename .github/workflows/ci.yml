@@ -42,24 +42,27 @@ jobs:
           bash packaging/deb/smoke.sh /tmp/olu-deb/olu_*.deb
   hblink3-interop:
     runs-on: ubuntu-latest
-    container: python:2.7
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Install system tools
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends gcc
+      - uses: dtolnay/rust-toolchain@stable
       - name: Install HBLink3 and dmr_utils3
         run: |
           git clone --depth 1 https://github.com/HBLink-org/hblink3.git /tmp/hblink3
           cd /tmp/hblink3
-          git checkout 1db27305c290 2>/dev/null || true
-          pip install -r requirements.txt 2>/dev/null || pip install dmr_utils3==0.1.31 twisted 2>&1 | tail -2
+          git checkout 1db27305c290
+          pip install --quiet -r requirements.txt || pip install --quiet dmr_utils3==0.1.31 twisted
       - name: Build olud and fake_repeater
         run: |
           cargo build --release --locked -p olud
           cargo build --release --locked --example fake_repeater
       - name: Run HBLink3 interop
         run: |
-          HBLINK_DIR=/tmp/hblink3 PYTHON=python interop/hblink3/run.sh
+          HBLINK_DIR=/tmp/hblink3 PYTHON=python3 interop/hblink3/run.sh
   release:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
