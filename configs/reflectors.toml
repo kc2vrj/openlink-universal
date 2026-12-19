@@ -1,0 +1,40 @@
+# Local M17, YSF, D-STAR, NXDN and P25 reflectors. Each mode runs independently.
+version = 1
+
+[api]
+listen = "127.0.0.1:8080"
+
+[[system]]
+name = "M17-LOCAL"
+mode = "m17-reflector"
+listen = "0.0.0.0:17000"
+callsign = "M17-OLU"           # designator, at most 7 characters
+modules = "ABC"
+
+[[system]]
+name = "YSF-LOCAL"
+mode = "ysf-reflector"
+listen = "0.0.0.0:42000"
+reflector_name = "OLU Example"   # status replies, up to 16 characters
+description = "OpenLink"         # up to 14 characters
+poll_name = "OLU"                # poll replies, up to 10 characters
+
+[[system]]
+name = "DSTAR-LOCAL"
+mode = "dstar-reflector"
+protocol = "dextra"            # dextra, dcs or dplus (dplus clients also need reflector_callsign)
+listen = "0.0.0.0:30001"
+callsign = "XRF999"            # up to 7 characters
+modules = "ABC"
+
+[[system]]
+name = "NXDN-LOCAL"
+mode = "nxdn-reflector"
+listen = "0.0.0.0:41400"
+tg = 10200
+
+[[system]]
+name = "P25-LOCAL"
+mode = "p25-reflector"
+listen = "0.0.0.0:41000"
+tg = 10200

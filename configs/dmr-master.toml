@@ -1,0 +1,25 @@
+# Standalone Homebrew master. Set OLU_LOCAL_PASSPHRASE before checking or running,
+# or use passphrase_file to supply a persistent secret.
+version = 1
+
+[api]
+listen = "127.0.0.1:8080"
+
+[[system]]
+name = "LOCAL"
+mode = "master"
+listen = "0.0.0.0:62031"
+passphrase_env = "OLU_LOCAL_PASSPHRASE"
+repeat = true
+unit = true
+
+[[bridge]]
+name = "LOCAL-9"
+
+[[bridge.rule]]
+system = "LOCAL"
+ts = 2
+tgid = 9
+active = true
+timeout_secs = 0
+timer_type = "NONE"

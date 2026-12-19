@@ -22,3 +22,15 @@ jobs:
           else
             echo "PRIVACY_DENY_LIST secret not set, skipping privacy scrub check"
           fi
+  debian-package:
+    runs-on: ubuntu-latest
+    container: rust:bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Debian packaging tools
+        run: apt-get update -qq && apt-get install -y --no-install-recommends dpkg-dev binutils
+      - name: Build and smoke-test the Debian package
+        shell: bash
+        run: |
+          bash packaging/deb/build.sh /tmp/olu-deb
+          bash packaging/deb/smoke.sh /tmp/olu-deb/olu_*.deb

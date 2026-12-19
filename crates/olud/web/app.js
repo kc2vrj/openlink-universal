@@ -496,6 +496,7 @@ function pageSystems(main) {
       const t = topo.find((x) => x.name === n);
       const enabled = t ? t.enabled : true;
       const peers = s && s.mode !== 'weather' ? Math.max((s.peers || []).length, Array.isArray(s.clients) ? s.clients.length : 0) : 0;
+      const listen = s?.listen || t?.listen;
       const tr = h('tr', { class: 'click' },
         h('td', {}, h('span', { class: 'namecell' }, h('button', { class: 'ghost small', title: 'details', onclick: () => { open.has(n) ? open.delete(n) : open.add(n); update(); } }, open.has(n) ? '▾' : '▸'), h('strong', {}, n))),
         h('td', {}, s ? s.mode : (t ? t.family : '')),
@@ -506,7 +507,7 @@ function pageSystems(main) {
         h('td', { class: 'num', title: s ? `denied ${s.dropped_denied || 0}, over the packet rate ${s.dropped_rate_limited || 0}` : '' }, s ? num((s.dropped_denied || 0) + (s.dropped_rate_limited || 0)) : ''),
         h('td', { class: 'num' }, s ? num(s.dropped_malformed) : ''),
         h('td', { class: 'num' }, s ? num(s.dropped_queue_full) : ''),
-        guest() ? null : h('td', { class: 'mono' }, s ? s.listen || (t && t.listen) : (t && t.listen)),
+        guest() ? null : h('td', { class: 'mono' }, listen ? listen + ' UDP' : ''),
         can('operator') ? h('td', {}, t ? h('button', { class: 'small' + (enabled ? ' danger' : ''), onclick: () => toggle(n, !enabled) }, enabled ? 'Disable' : 'Enable') : null) : null);
       rows.push(tr);
       if (open.has(n) && s) {
@@ -713,7 +714,7 @@ function pageReflectors(main) {
   function draw() {
     const cards = data.reflectors.map((r) => h('div', { class: 'card tgcard' },
       h('div', { class: 'card-top' }, h('strong', {}, r.name), h('span', { class: 'muted' }, kindOf(r.kind).label), h('span', { class: 'spacer' }), stateBadge(r.state, r.enabled)),
-      h('div', { class: 'small' }, h('span', { class: 'muted' }, 'Port '), h('span', { class: 'mono' }, String(r.port)),
+      h('div', { class: 'small' }, h('span', { class: 'muted' }, 'Port '), h('span', { class: 'mono' }, r.port + ' UDP'),
         r.callsign ? [h('span', { class: 'muted' }, ' · Callsign '), r.callsign] : null,
         r.modules ? [h('span', { class: 'muted' }, ' · Modules '), r.modules] : null,
         r.tg != null ? [h('span', { class: 'muted' }, ' · TG '), String(r.tg)] : null,

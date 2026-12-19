@@ -1,0 +1,44 @@
+# Local master and optional TGIF uplink. Enter the address, DMR ID, callsign and passphrase
+# supplied for your station, then enable TGIF and choose a talkgroup for both bridge rules.
+# Set OLU_LOCAL_PASSPHRASE and OLU_TGIF_PASSPHRASE or supply passphrase files.
+version = 1
+
+[api]
+listen = "127.0.0.1:8080"
+
+[[system]]
+name = "LOCAL"
+mode = "master"
+listen = "0.0.0.0:62031"
+passphrase_env = "OLU_LOCAL_PASSPHRASE"
+repeat = true
+unit = true
+
+[[system]]
+name = "TGIF"
+mode = "peer"
+enabled = false
+listen = "0.0.0.0:54001"
+master = "master.example.org:62031"
+radio_id = 312000101
+info = { callsign = "N0CALL" }
+passphrase_env = "OLU_TGIF_PASSPHRASE"
+
+[[bridge]]
+name = "TGIF-9"
+
+[[bridge.rule]]
+system = "LOCAL"
+ts = 2
+tgid = 9
+active = true
+timeout_secs = 0
+timer_type = "NONE"
+
+[[bridge.rule]]
+system = "TGIF"
+ts = 2
+tgid = 9
+active = true
+timeout_secs = 0
+timer_type = "NONE"
