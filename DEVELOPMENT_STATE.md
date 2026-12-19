@@ -4,7 +4,11 @@ _Last updated: 2026-12-18_
 
 ## Release setup
 
-- The initial public release is in main. The next release adds `olud init` and `olud ports`.
+- `olud init` supports unattended local setup and keeps private files beside the selected
+  configuration. `olud ports` lists enabled listeners and skips local-only listeners in
+  firewall commands. The package includes examples for a master, TGIF, and local reflectors.
+- Debian 12 amd64 package dependency metadata is derived from the compiled binaries, and CI
+  builds the package and runs the install, initialization, upgrade and removal smoke test.
 - First-run web setup creates one administrator using a one-time code from the service log.
   It applies to a configured, empty users file and requires HTTPS or direct loopback.
 - Production soak began 2026-12-18. The seven-day report is scheduled for 2026-12-25.

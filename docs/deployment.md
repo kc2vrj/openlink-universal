@@ -18,7 +18,31 @@ sudo apt install ./target/debian/olu_*.deb
 The package installs `olud` and `olu-tui` in `/usr/bin`, the `olud` systemd unit (not enabled), the
 soak-test timer (not enabled), the example configuration as `/usr/share/olu/olu.toml.example`, and
 the documentation in `/usr/share/doc/olu`. It creates `/etc/olu` and `/etc/olu/secrets` (mode 0700).
-Codec2 (for M17) comes from the distribution and is recommended by the package.
+Codec2 (for M17) comes from the distribution and is recommended by the package. Build the package
+on the oldest Debian release you intend to support. The build derives the library dependencies
+from both binaries.
+
+For a fresh package install:
+
+```sh
+sudo olud init
+sudo olud check
+sudo systemctl enable --now olud
+```
+
+The packaged service uses an existing `/etc/olu/olu.toml` first and otherwise reads
+`/var/lib/olu/olu.toml`. The state directory lets the service manage its users, secrets and config.
+For unattended setup, enable the wanted systems with `OLU_INIT_MASTER=yes`,
+`OLU_INIT_M17=yes` or the other mode flags. Use `OLU_INIT_WEB_ADMIN=yes` to finish in the browser,
+or provide `OLU_INIT_ADMIN_PASS` securely to the process. For example:
+
+```sh
+sudo env OLU_INIT_MASTER=yes OLU_INIT_WEB_ADMIN=yes olud init --non-interactive \
+  --config /var/lib/olu/olu.toml
+```
+
+Use `olud ports -c /var/lib/olu/olu.toml` to list enabled listeners and get firewall commands.
+Open only the ports needed by your installation.
 
 **Container image** (see `packaging/docker/README.md`):
 
@@ -56,12 +80,21 @@ questions.
 
 ## 3. Configuration
 
-Start from the example, or import an HBLink3 setup:
+The package ships several example configurations in `/usr/share/olu/examples`. When working
+from source, find the same files in `configs/`.
+
+- `dmr-master.toml` runs a local DMR master.
+- `dmr-tgif.toml` adds a disabled TGIF peer. Fill in the operator-supplied details before enabling it.
+- `reflectors.toml` runs independent M17, YSF, D-STAR, NXDN and P25 reflectors.
+- `example.toml` shows a multi-mode hub and optional uplinks, bridges and built-in services.
+
+To migrate an existing HBLink3 setup into a fresh OpenLink state directory:
 
 ```sh
-sudo olud import-hblink /opt/hblink3/hblink.cfg /opt/hblink3/rules.py \
-     --secrets-dir /etc/olu/secrets > /etc/olu/olu.toml
-sudo olud check --config /etc/olu/olu.toml
+sudo install -d -m 0750 /var/lib/olu
+sudo sh -ec 'set -C; olud import-hblink /opt/hblink3/hblink.cfg /opt/hblink3/rules.py \
+     --secrets-dir /var/lib/olu/secrets > /var/lib/olu/olu.toml'
+sudo olud check
 ```
 
 The import writes each passphrase to its own file in `--secrets-dir` (mode 0600) and refers to it
@@ -84,8 +117,10 @@ audit_file = "/var/lib/olu/audit.log"
 
 ### Secrets with systemd
 
-The service runs as a throwaway user (`DynamicUser`) that cannot read `/etc/olu/secrets`. Hand each
-secret over as a credential in a drop-in (`systemctl edit olud`):
+The secrets created by `olud init` are next to the configuration under `secrets/`. The default
+master passphrase is in `/var/lib/olu/secrets/master.pass`. Existing configurations can keep
+root-owned secrets in `/etc/olu/secrets` and hand them to the service as credentials in a drop-in
+(`systemctl edit olud`):
 
 ```ini
 [Service]
@@ -106,12 +141,9 @@ sudo systemctl enable --now olud
 journalctl -u olud -f
 ```
 
-Add the first web UI user. `olud user` writes the users file, and olud reads it when it starts:
-
-```sh
-sudo olud user add admin --role admin --config /etc/olu/olu.toml   # asks for the password
-sudo systemctl restart olud
-```
+If the configuration has a users file and you skipped creating the administrator during setup,
+open the web UI and enter the one-time setup code from `journalctl -u olud`. To create a user
+offline with `olud user add`, pass the config path in use and start or restart the service afterward.
 
 The web UI and API are at the `[api] listen` address. To reach them from elsewhere, put a
 TLS-terminating reverse proxy in front and list it in `api.trusted_proxies`, or set `tls_cert`
@@ -140,7 +172,7 @@ sudo apt install ./olu_<new>.deb          # restarts olud if it was running
 # or, from source: keep the old binary
 sudo cp /usr/local/bin/olud /usr/local/bin/olud.prev
 sudo install -m755 target/release/olud /usr/local/bin/olud
-sudo olud check --config /etc/olu/olu.toml && sudo systemctl restart olud
+sudo olud check && sudo systemctl restart olud
 ```
 
 Rolling back is putting the old binary back and restarting. Configuration changes that a newer
