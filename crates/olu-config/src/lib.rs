@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+mod dprs;
+pub use dprs::{Dprs, DprsSource};
+
 pub const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
@@ -265,11 +268,13 @@ pub struct Global {
     /// Where the user list comes from: CSV with RADIO_ID, CALLSIGN, FIRST_NAME first.
     #[serde(default = "d_callsign_url")]
     pub callsign_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dprs: Option<Dprs>,
 }
 
 impl Default for Global {
     fn default() -> Global {
-        Global { ping_time_secs: d_ping(), max_missed: d_missed(), acl: None, max_pps_per_source: d_pps(), data_dir: None, callsign_lookup: false, callsign_url: d_callsign_url() }
+        Global { ping_time_secs: d_ping(), max_missed: d_missed(), acl: None, max_pps_per_source: d_pps(), data_dir: None, callsign_lookup: false, callsign_url: d_callsign_url(), dprs: None }
     }
 }
 
@@ -1329,6 +1334,9 @@ impl Config {
             if x.override_ip.as_deref().is_some_and(|ip| ip.parse::<std::net::IpAddr>().is_err()) {
                 return bad("xlx_callhome.override_ip must be an IP address".into());
             }
+        }
+        if let Some(dprs) = &self.global.dprs {
+            dprs.validate(&self.systems)?;
         }
         if self.global.callsign_lookup && self.global.data_dir.is_none() {
             return bad("global.callsign_lookup needs global.data_dir (where the user list is kept)".into());

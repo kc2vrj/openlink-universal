@@ -496,6 +496,9 @@ async fn main() -> Result<()> {
 }
 
 fn check_config(cfg: &olu_config::Config, config: &Path) -> Result<()> {
+    if let Some(dprs) = &cfg.global.dprs {
+        dprs.read_passcode()?;
+    }
     for s in cfg.systems.iter().filter(|s| s.enabled && s.mode.is_dmr() && !s.mode.is_builtin()) {
         olud::dmr_secret_ok(s)?;
     }

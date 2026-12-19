@@ -116,3 +116,12 @@ Platforms: x86_64 Debian 12, Rust 1.93. ARM64 not yet tested.
 | 2026-12-15 | EchoLink directory on the live network | live EchoLink directory | pass | logged in (1.00R) and loaded the full station list (6583 stations) |
 | 2026-12-17 | Weather alerts to a PBX | reference interop, Asterisk 22.12.0 and a local alert fixture, 127.0.0.1 | pass | MD5-authenticated page recorded one play. Delayed-answer phone recorded two. Busy and no answer completed without redial. Two distinct alerts for the same area each called all four destinations. The repeated poll placed no additional calls. Phone delivery worked without AMBE+2. |
 | 2026-12-17 | Weather PBX editor and test calls | management API and headless Chromium, 127.0.0.1 | pass | At 390 and 1100 px, adding and removing a destination saved and rendered correctly. Admin Test call reached Asterisk, and a 35-second unanswered test returned and was audited. Guest status omitted destinations and the trunk picker returned only names. |
+
+## D-PRS GPS-A (2026-12-19)
+
+- The decoder reconstructed the published APRS-IS GPS-A example over two D-STAR slow-data cycles.
+  Tests covered lost frames, invalid CRC, non-position packets and paths that must not be gated.
+- A DExtra loopback test with two reflectors and a mock APRS-IS receiver verified a single forwarded
+  report, rejection of other peers, modules and stations, duplicate suppression, and absence of
+  coordinates from the public API. A second test verified that an unverified login receives no report.
+- Real-radio reports and live APRS-IS interoperability remain open.

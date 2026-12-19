@@ -98,6 +98,10 @@ impl Reflector {
         self.clients.values()
     }
 
+    pub fn linked_station(&self, address: SocketAddr) -> Option<&LinkedStation> {
+        self.clients.get(&address)
+    }
+
     /// May `stream_id` (from `from`, or the router when None) use `module` now?
     fn claim(&mut self, module: u8, f: &DvFrame, from: Option<SocketAddr>, now: Instant) -> bool {
         let sid = f.stream_id();

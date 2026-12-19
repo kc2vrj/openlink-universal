@@ -26,6 +26,7 @@ DMRGateway and MMDVMHost on an emulated modem (the repeater path, under cross-mo
 | D-STAR DExtra client | client | **reference tested** vs urfd (2026-12-03) | learns reflector callsign from keepalives |
 | D-STAR header CRC | — | **reference tested**: matches DStarGateway's checksum (40 vectors) | incoming CRCs not enforced (reflectors forward stale ones) |
 | D-STAR bridging | — | **reference tested** | `[[dstar_bridge]]` same-mode passthrough |
+| D-STAR D-PRS | receive-only APRS-IS gate | **loopback tested** with GPS-A frames and a local APRS-IS server | opt-in direct RF sources, uncompressed GPS-A positions |
 | D-STAR DCS reflector + client | both | **reference tested** vs urfd (2026-12-03) | 519-byte link, 100-byte voice carrying the header; `protocol = "dcs"` |
 | D-STAR DPlus reflector + client | both | **reference tested** vs urfd (2026-12-03) | two-step link; the reflector sends all modules and routes by RPT2; the client filters by module and needs `reflector_callsign`. No DPlus authentication server |
 | D-STAR XLX interlink | — | unimplemented | |

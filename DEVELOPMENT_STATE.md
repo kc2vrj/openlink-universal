@@ -1,6 +1,6 @@
 # Development state
 
-_Last updated: 2026-12-18_
+_Last updated: 2026-12-19_
 
 ## Release setup
 
@@ -60,7 +60,8 @@ _Last updated: 2026-12-18_
   - DPlus: no registration with the DPlus authentication service (a live network); the client needs
     `reflector_callsign`.
   - XLX interlink is not built.
-  - Slow-data text is not interpreted.
+  - GPS-A position reports can be forwarded to APRS-IS from selected direct RF gateways.
+  - Legacy GPS/NMEA reports and general slow-data messages are outside the current decoder.
   - DStarGateway as a client is not tested; its build needs boost.
 
 ## AllStar hubs, OpenBridge page, renaming (2026-12-11 to 2026-12-13)
