@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased
+
+## 1.1.0-beta.1
+
+- Added interactive and non-interactive setup with `olud init`. Setup validates the configuration
+  and preserves existing files. The web UI can create its first administrator with a one-time
+  setup code from the service log.
+- Added `olud ports`, listener labels in the web UI, and example configs for a DMR master,
+  TGIF, independent reflectors, and a multi-mode hub.
+- Added Debian 12 amd64 package smoke tests for installation, startup, upgrade and removal.
+  The package derives library dependencies from its binaries.
 - Weather alerts to a PBX: an area can call page groups and phones on an Asterisk or FreePBX system
   over IAX2 with each new alert (`[[system.trunk]]` on a plain `iax2` system, `[[system.area.call]]`),
   with a Test call button on the Weather page.

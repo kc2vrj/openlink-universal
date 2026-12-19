@@ -29,11 +29,10 @@ written in Rust and replaces HBLink3: it imports an existing `hblink.cfg` and `r
 
 ## Status
 
-Version 0.1.0, before the first release. Every protocol is tested against independent
-implementations (HBLink3, MMDVMHost and its gateways, urfd, Asterisk app_rpt), and OLU runs a live
-server: DMR masters, Brandmeister and TGIF links, D-STAR reflectors and AllStar hubs. Not tested
-yet: radios attached directly, DVSI vocoder chips, and ARM64. `TEST_RESULTS.md` lists every test
-with its date and result; `ROADMAP.md` lists what is left.
+Version 1.1.0-beta.1 is available for testing. The Debian 12 amd64 package passed install,
+upgrade, and removal checks in a clean container. Systemd-managed restarts, native ARM64,
+DVSI hardware, and a physical IPSC c-Bridge still need verification. `TEST_RESULTS.md` records
+protocol and interoperability tests, and `ROADMAP.md` tracks remaining work.
 
 ## Quick start
 
