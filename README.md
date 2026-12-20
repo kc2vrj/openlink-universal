@@ -79,7 +79,7 @@ build the `tcd` provider from your own tcd checkout, or use a DVSI device (`CODE
 | `docs/allstar-hub.md` | AllStar hub nodes: registration, linking, stats |
 | `docs/ipsc.md` | IPSC links: joining a c-Bridge, running an IPSC network |
 | `docs/echolink.md` | the EchoLink node: settings, ports, loops, the web page |
-| `docs/dprs.md` | Send D-STAR GPS-A position reports to APRS-IS |
+| `docs/dprs.md` | Send D-STAR, M17, YSF and DMR positions to APRS-IS and the map |
 | `docs/builtins.md` | echo, weather alerts, announcements |
 | `docs/integrations.md` | API tokens, Prometheus and Grafana, Home Assistant, Node-RED, XLX directory |
 | `SECURITY.md` | users, roles, tokens, TLS, and a checklist for internet-facing servers |

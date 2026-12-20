@@ -23,6 +23,7 @@ pub(crate) async fn system_task(
     mut outbox: mpsc::Receiver<(String, DataFrame)>,
     to_router: mpsc::Sender<PassMsg<DataFrame>>,
     status: Shared,
+    mut dprs: Option<crate::dprs::YsfTap>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut buf = vec![0u8; 2048];
@@ -30,9 +31,11 @@ pub(crate) async fn system_task(
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut stopping = false;
     loop {
+        let mut ingress = None;
         let outputs: Vec<Output> = tokio::select! {
             r = sock.recv_from(&mut buf) => match r {
                 Ok((n, from)) => {
+                    ingress = Some(from);
                     bump(&status, &name, |s| s.rx_packets += 1);
                     match &mut machine {
                         YsfMachine::Reflector(r) => r.handle(&buf[..n], from, Instant::now()),
@@ -77,6 +80,9 @@ pub(crate) async fn system_task(
                     }
                 }
                 Output::Received(frame) => {
+                    if let (Some(tap), Some(from)) = (&mut dprs, ingress) {
+                        tap.receive(&machine, from, &frame);
+                    }
                     if to_router.try_send(PassMsg { system: name.clone(), room: String::new(), frame: *frame }).is_err() {
                         bump(&status, &name, |s| s.dropped_queue_full += 1);
                     }

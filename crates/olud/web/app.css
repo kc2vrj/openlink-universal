@@ -284,6 +284,8 @@ label.inline input:disabled { cursor: not-allowed; }
 .map img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; }
 .map-radar { opacity: .7; }
 .map-shapes path { fill: none; stroke: #1f4fbf; stroke-width: 2.5; }
+.map-shapes circle { fill: #8250df; stroke: #fff; stroke-width: 2; }
+.map-shapes text { font-size: 12px; font-weight: 600; fill: #1b1f24; stroke: #fff; stroke-width: 3px; paint-order: stroke; }
 .map-shapes path.hit { stroke: #cf222e; fill: rgb(207 34 46 / .12); }
 :root[data-theme="dark"] .map-tiles { filter: brightness(.75); }
 .map-zoom { position: absolute; top: 10px; left: 10px; display: grid; gap: 4px; }

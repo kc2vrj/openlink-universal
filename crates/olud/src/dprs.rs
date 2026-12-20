@@ -1,14 +1,22 @@
-//! A receive-only position gate to APRS-IS for explicitly selected local D-STAR and M17 ingress.
+//! A receive-only position gate to APRS-IS for explicitly selected local D-STAR, M17, YSF
+//! and DMR ingress.
 use crate::dstar::DstarMachine;
 use crate::m17::M17Machine;
+use crate::status::{now_ms, Heard, Shared};
+use crate::ysf::YsfMachine;
+use crate::{callsigns::Directory, Machine};
 use olu_config::{Dprs, DprsSource};
 use olu_dstar::dprs::{valid_address, Decoder};
 use olu_dstar::DvFrame;
+use olu_dmr::Dmrd;
 use olu_m17::gnss::{Position, Station};
 use olu_m17::StreamFrame;
+use olu_ysf::gps::Radio;
+use olu_ysf::DataFrame;
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{tcp::OwnedReadHalf, tcp::OwnedWriteHalf, TcpStream};
@@ -20,9 +28,12 @@ const RETRY: Duration = Duration::from_secs(15);
 const MIN_INTERVAL: Duration = Duration::from_secs(30);
 const DUPLICATE_TTL: Duration = Duration::from_secs(60);
 const MAX_RECENT: usize = 1024;
+/// How long a station stays on the map after its last report.
+pub(crate) const MAP_TTL_MS: u128 = 3_600_000;
 
 /// One station's position as an APRS packet, before the gate adds its own path.
 pub(crate) struct Report {
+    mode: &'static str,
     source: String,
     header: String,
     payload: String,
@@ -128,6 +139,7 @@ impl Tap {
                         current.reported = self
                             .out
                             .try_send(Report {
+                                mode: "D-STAR",
                                 source: position.source().into(),
                                 header: position.header().into(),
                                 payload: position.payload().into(),
@@ -144,8 +156,81 @@ impl Tap {
     }
 }
 
-/// The callsign of an M17 address without its module letter, SSID or other suffix.
-fn m17_base(address: &str) -> &str {
+/// What a station's report says, whichever mode it came by.
+struct Fix {
+    latitude: f64,
+    longitude: f64,
+    /// From the primary APRS symbol table.
+    symbol: char,
+    altitude_m: Option<f64>,
+    velocity: Option<(u16, f64)>,
+}
+
+impl From<Position> for Fix {
+    fn from(p: Position) -> Fix {
+        Fix {
+            latitude: p.latitude,
+            longitude: p.longitude,
+            symbol: match p.station {
+                Station::Fixed => '-',
+                Station::Mobile => '>',
+                Station::Handheld => '[',
+                Station::Other => '/',
+            },
+            altitude_m: p.altitude_m,
+            velocity: p.velocity,
+        }
+    }
+}
+
+impl From<olu_ysf::gps::Position> for Fix {
+    fn from(p: olu_ysf::gps::Position) -> Fix {
+        Fix {
+            latitude: p.latitude,
+            longitude: p.longitude,
+            symbol: match p.radio {
+                Radio::Handheld => '[',
+                Radio::Mobile => '>',
+                Radio::Repeater => 'r',
+                Radio::Other => '/',
+            },
+            altitude_m: None,
+            velocity: None,
+        }
+    }
+}
+
+impl From<olu_dmr::gps::Position> for Fix {
+    fn from(p: olu_dmr::gps::Position) -> Fix {
+        Fix {
+            latitude: p.latitude,
+            longitude: p.longitude,
+            symbol: '/',
+            altitude_m: None,
+            velocity: None,
+        }
+    }
+}
+
+fn report(source: &str, mode: &'static str, fix: &Fix) -> Report {
+    Report {
+        mode: if mode == "C4FM" { "YSF" } else { mode },
+        source: source.into(),
+        header: format!("{source}>APZOLU,{mode}*"),
+        payload: aprs_position(fix),
+        received: Instant::now(),
+    }
+}
+
+/// Whether a source lists this gateway (by address and callsign) and station.
+fn listed(s: &DprsSource, from: SocketAddr, peer: &str, station: &str) -> bool {
+    olu_core::net::canonical(s.address) == olu_core::net::canonical(from.ip())
+        && s.peer.eq_ignore_ascii_case(base(peer))
+        && s.stations.iter().any(|c| c.eq_ignore_ascii_case(station))
+}
+
+/// A callsign without its module letter, SSID or other suffix.
+fn base(address: &str) -> &str {
     address.split([' ', '-', '/', '.']).next().unwrap_or_default()
 }
 
@@ -187,15 +272,13 @@ impl M17Tap {
         let Some(client) = reflector.clients().find(|c| c.address == from) else {
             return;
         };
-        let ip = olu_core::net::canonical(from.ip());
         let sender = frame.lsf.src.to_string();
-        let station = m17_base(&sender);
-        if !self.sources.iter().any(|s| {
-            olu_core::net::canonical(s.address) == ip
-                && s.modules.contains(module)
-                && s.peer.eq_ignore_ascii_case(m17_base(&client.callsign))
-                && s.stations.iter().any(|c| c.eq_ignore_ascii_case(station))
-        }) {
+        let station = base(&sender);
+        if !self
+            .sources
+            .iter()
+            .any(|s| s.modules.contains(module) && listed(s, from, &client.callsign, station))
+        {
             return;
         }
         // An SSID the station sends is kept; a module letter or "/P" is not an APRS address.
@@ -204,20 +287,163 @@ impl M17Tap {
             .next()
             .filter(|s| valid_address(s))
             .unwrap_or(station);
-        let report = Report {
-            source: source.into(),
-            header: format!("{source}>APZOLU,M17*"),
-            payload: aprs_position(&position),
-            received: Instant::now(),
-        };
-        if self.out.try_send(report).is_ok() {
+        if self
+            .out
+            .try_send(report(source, "M17", &position.into()))
+            .is_ok()
+        {
             self.reported.insert(module, stream);
         }
     }
 }
 
+/// Reads the position in the data channel of YSF voice calls accepted from a linked gateway.
+pub(crate) struct YsfTap {
+    sources: Vec<DprsSource>,
+    /// The room has one talker at a time.
+    stream: Option<(SocketAddr, u32)>,
+    decoder: olu_ysf::gps::Decoder,
+    reported: bool,
+    out: mpsc::Sender<Report>,
+}
+
+impl YsfTap {
+    pub(crate) fn new(cfg: &Dprs, system: &str, out: mpsc::Sender<Report>) -> Option<Self> {
+        let sources = sources(cfg, system);
+        (!sources.is_empty()).then(|| Self {
+            sources,
+            stream: None,
+            decoder: Default::default(),
+            reported: false,
+            out,
+        })
+    }
+
+    pub(crate) fn receive(&mut self, machine: &YsfMachine, from: SocketAddr, frame: &DataFrame) {
+        let YsfMachine::Reflector(reflector) = machine else {
+            return;
+        };
+        let stream = Some((from, frame.stream_id));
+        if self.stream != stream {
+            self.stream = stream;
+            self.decoder = Default::default();
+            self.reported = false;
+        }
+        if self.reported {
+            return;
+        }
+        let station = frame.src.base();
+        let Some(gateway) = reflector.clients().find(|c| c.address == from) else {
+            return;
+        };
+        if !self
+            .sources
+            .iter()
+            .any(|s| listed(s, from, &gateway.callsign, &station))
+        {
+            return;
+        }
+        if let Some(position) = self.decoder.push(frame) {
+            self.reported = self
+                .out
+                .try_send(report(&station, "C4FM", &position.into()))
+                .is_ok();
+        }
+    }
+}
+
+struct DmrStream {
+    from: SocketAddr,
+    stream_id: u32,
+    src: u32,
+    decoder: olu_dmr::gps::Decoder,
+    reported: bool,
+}
+
+/// Reads the position in the embedded signalling of DMR voice calls accepted from a repeater
+/// logged in to a master. The radio ID's callsign comes from the user list.
+pub(crate) struct DmrTap {
+    sources: Vec<DprsSource>,
+    callsigns: Arc<Directory>,
+    /// One stream per repeater and slot.
+    active: HashMap<(SocketAddr, bool), DmrStream>,
+    out: mpsc::Sender<Report>,
+}
+
+impl DmrTap {
+    pub(crate) fn new(
+        cfg: &Dprs,
+        system: &str,
+        callsigns: Arc<Directory>,
+        out: mpsc::Sender<Report>,
+    ) -> Option<Self> {
+        let sources = sources(cfg, system);
+        (!sources.is_empty()).then(|| Self {
+            sources,
+            callsigns,
+            active: HashMap::new(),
+            out,
+        })
+    }
+
+    pub(crate) fn receive(&mut self, machine: &Machine, from: SocketAddr, frame: &Dmrd) {
+        let Machine::Master(master) = machine else {
+            return;
+        };
+        let ip = olu_core::net::canonical(from.ip());
+        if !self
+            .sources
+            .iter()
+            .any(|s| olu_core::net::canonical(s.address) == ip)
+        {
+            return;
+        }
+        let key = (from, frame.slot() == olu_core::Slot::Two);
+        if frame.is_terminator() {
+            self.active.remove(&key);
+            return;
+        }
+        // Repeaters that reconnect from new ports leave entries behind.
+        if self.active.len() >= MAX_RECENT && !self.active.contains_key(&key) {
+            self.active.clear();
+        }
+        let new = || DmrStream {
+            from,
+            stream_id: frame.stream_id,
+            src: frame.src,
+            decoder: Default::default(),
+            reported: false,
+        };
+        let stream = self.active.entry(key).or_insert_with(new);
+        if (stream.stream_id, stream.src) != (frame.stream_id, frame.src) {
+            *stream = new();
+        }
+        if stream.reported {
+            return;
+        }
+        let Some(position) = stream.decoder.push(frame) else {
+            return;
+        };
+        let Some((station, _)) = self.callsigns.lookup(stream.src) else {
+            return;
+        };
+        let station = base(&station);
+        let peer = master
+            .peers()
+            .find(|p| p.addr == stream.from)
+            .and_then(|p| p.config.as_ref())
+            .map(|c| c.callsign.trim());
+        if peer.is_some_and(|peer| self.sources.iter().any(|s| listed(s, from, peer, station))) {
+            stream.reported = self
+                .out
+                .try_send(report(station, "DMR", &position.into()))
+                .is_ok();
+        }
+    }
+}
+
 /// An uncompressed APRS position, with course and speed and altitude where known.
-fn aprs_position(p: &Position) -> String {
+fn aprs_position(p: &Fix) -> String {
     // Hundredths of a minute, rounded once so that 59.999 minutes carries into the degrees.
     let parts = |degrees: f64| {
         let t = (degrees.abs() * 6000.0).round() as u32;
@@ -227,12 +453,7 @@ fn aprs_position(p: &Position) -> String {
     let (d, e, f) = parts(p.longitude);
     let ns = if p.latitude < 0.0 { 'S' } else { 'N' };
     let ew = if p.longitude < 0.0 { 'W' } else { 'E' };
-    let symbol = match p.station {
-        Station::Fixed => '-',
-        Station::Mobile => '>',
-        Station::Handheld => '[',
-        Station::Other => '/',
-    };
+    let symbol = p.symbol;
     let mut s = format!("!{a:02}{b:02}.{c:02}{ns}/{d:03}{e:02}.{f:02}{ew}{symbol}");
     if let Some((bearing, kmh)) = p.velocity {
         // APRS writes north as 360: 000 means the course is not known.
@@ -244,6 +465,49 @@ fn aprs_position(p: &Position) -> String {
         s.push_str(&format!("/A={:06}", feet as u32));
     }
     s
+}
+
+/// Latitude, longitude and symbol of an uncompressed APRS position, with or without a time.
+fn coordinates(payload: &str) -> Option<(f64, f64, char)> {
+    let start = if payload.starts_with(['!', '=']) {
+        1
+    } else {
+        8
+    };
+    let field = payload.get(start..start + 19)?;
+    let degrees = |value: &str, digits: usize, negative: &str| {
+        let whole: f64 = value.get(..digits)?.parse().ok()?;
+        let minutes: f64 = value.get(digits..digits + 5)?.parse().ok()?;
+        let d = whole + minutes / 60.0;
+        Some(if value.ends_with(negative) { -d } else { d })
+    };
+    Some((
+        degrees(field.get(..8)?, 2, "S")?,
+        degrees(field.get(9..18)?, 3, "W")?,
+        field.chars().last()?,
+    ))
+}
+
+/// Puts a report on the dashboard's map: each station's latest, for an hour.
+fn show(status: &Shared, report: &Report) {
+    let Some((latitude, longitude, symbol)) = coordinates(&report.payload) else {
+        return;
+    };
+    let time_unix_ms = now_ms().saturating_sub(report.received.elapsed().as_millis());
+    let mut status = status.write().expect("status lock");
+    let map = &mut status.positions;
+    let callsign = report.source.to_ascii_uppercase();
+    map.retain(|p| p.callsign != callsign && now_ms().saturating_sub(p.time_unix_ms) < MAP_TTL_MS);
+    if map.len() < MAX_RECENT {
+        map.push(Heard {
+            callsign,
+            mode: report.mode,
+            latitude,
+            longitude,
+            symbol,
+            time_unix_ms,
+        });
+    }
 }
 
 struct Connection {
@@ -299,7 +563,12 @@ struct Sent {
     payload: String,
 }
 
-async fn gate(cfg: Dprs, passcode: String, mut reports: mpsc::Receiver<Report>) {
+async fn gate(
+    cfg: Dprs,
+    passcode: String,
+    mut reports: mpsc::Receiver<Report>,
+    status: Shared,
+) {
     let mut conn: Option<Connection> = None;
     let mut retry_at = Instant::now();
     let mut recent: HashMap<String, Sent> = HashMap::new();
@@ -323,6 +592,10 @@ async fn gate(cfg: Dprs, passcode: String, mut reports: mpsc::Receiver<Report>) 
         let Some(report) = report else {
             return;
         };
+        // The map does not wait for APRS-IS.
+        if cfg.show_on_map {
+            show(&status, &report);
+        }
         let now = Instant::now();
         if now < retry_at || now.duration_since(report.received) >= MIN_INTERVAL {
             continue;
@@ -380,10 +653,11 @@ pub(crate) async fn task(
     cfg: Dprs,
     passcode: String,
     reports: mpsc::Receiver<Report>,
+    status: Shared,
     mut stop: watch::Receiver<bool>,
 ) {
     tokio::select! {
-        _ = gate(cfg, passcode, reports) => {}
+        _ = gate(cfg, passcode, reports, status) => {}
         _ = stop.wait_for(|stop| *stop) => {}
     }
 }
@@ -401,7 +675,7 @@ mod tests {
             altitude_m: Some(100.0),
             velocity: Some((0, 50.0)),
         };
-        assert_eq!(aprs_position(&p), "!3545.00N/07838.40W>360/027/A=000328");
+        assert_eq!(aprs_position(&p.into()), "!3545.00N/07838.40W>360/027/A=000328");
         let p = Position {
             station: Station::Fixed,
             latitude: -1.999_999,
@@ -409,13 +683,24 @@ mod tests {
             altitude_m: Some(-20.0),
             velocity: None,
         };
-        assert_eq!(aprs_position(&p), "!0200.00S/18000.00E-");
+        assert_eq!(aprs_position(&p.into()), "!0200.00S/18000.00E-");
     }
 
     #[test]
-    fn m17_addresses_to_callsigns() {
+    fn coordinates_of_aprs_text() {
+        let (lat, lon, symbol) = coordinates("!3545.00N/07838.40W>360/027").unwrap();
+        assert!((lat - 35.75).abs() < 1e-9 && (lon + 78.64).abs() < 1e-9 && symbol == '>');
+        let (lat, lon, symbol) = coordinates("@092345z0130.00S\\13536.00E[hi").unwrap();
+        assert!((lat + 1.5).abs() < 1e-9 && (lon - 135.6).abs() < 1e-9 && symbol == '[');
+        for bad in ["", "!", "!3545.00N", "!35x5.00N/07838.40W>", "hello"] {
+            assert!(coordinates(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn addresses_to_callsigns() {
         for a in ["N0CALL", "N0CALL  H", "N0CALL-7", "N0CALL/P"] {
-            assert_eq!(m17_base(a), "N0CALL", "{a}");
+            assert_eq!(base(a), "N0CALL", "{a}");
         }
     }
 }

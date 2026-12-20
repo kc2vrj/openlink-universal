@@ -472,6 +472,46 @@
     ]
    }
   },
+  "/api/v1/positions": {
+   "get": {
+    "summary": "Where listed stations last reported they were, within the hour (global.dprs.show_on_map)",
+    "description": "Where listed stations last reported they were, within the hour (global.dprs.show_on_map). Role: readonly.",
+    "x-olu-role": "readonly",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
   "/api/v1/calls/active": {
    "get": {
     "summary": "Calls in progress",

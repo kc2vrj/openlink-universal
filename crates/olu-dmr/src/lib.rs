@@ -7,6 +7,7 @@
 pub mod acl;
 pub mod burst;
 pub mod fec;
+pub mod gps;
 pub mod hbp;
 pub mod ipsc;
 pub mod lc;

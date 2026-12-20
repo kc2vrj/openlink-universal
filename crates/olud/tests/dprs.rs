@@ -150,7 +150,8 @@ async fn login(server: &TcpListener, response: &str) -> BufReader<tokio::net::Tc
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn gates_direct_position_once_and_keeps_it_off_public_api() {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let cfg = config(server.local_addr().unwrap(), "direct");
+    let mut cfg = config(server.local_addr().unwrap(), "direct");
+    cfg.global.dprs.as_mut().unwrap().show_on_map = true;
     let passfile = cfg.global.dprs.as_ref().unwrap().passcode_file.clone();
     let h = olud::start(cfg).await.unwrap();
     std::fs::remove_file(passfile).unwrap();
@@ -205,6 +206,24 @@ async fn gates_direct_position_once_and_keeps_it_off_public_api() {
         .unwrap();
     assert!(reply.starts_with("HTTP/1.1 200 "));
     assert!(!reply.contains("3545.00N") && !reply.contains("13536.00E"));
+    // On the map once, though reported twice; but not for an API anyone can read.
+    {
+        let status = h.status.read().unwrap();
+        let [p] = &status.positions[..] else {
+            panic!("{:?}", status.positions)
+        };
+        assert_eq!((p.callsign.as_str(), p.mode), ("N0CALL-A", "D-STAR"));
+        assert!((p.latitude - 35.75).abs() < 1e-9 && (p.longitude - 135.6).abs() < 1e-9);
+    }
+    let mut api = tokio::net::TcpStream::connect(h.api_addr.unwrap())
+        .await
+        .unwrap();
+    api.write_all(b"GET /api/v1/positions HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    reply.clear();
+    api.read_to_string(&mut reply).await.unwrap();
+    assert!(reply.starts_with("HTTP/1.1 403 ") && !reply.contains("35.75"), "{reply}");
     h.stop().await;
 }
 
@@ -310,4 +329,170 @@ modules = "AB"
     line.clear();
     assert!(timeout(Duration::from_millis(250), gated.read_line(&mut line)).await.is_err(), "{line}");
     h.stop().await;
+}
+
+fn gate_config(server: SocketAddr, name: &str, rest: &str) -> olu_config::Config {
+    let passfile = std::env::temp_dir().join(format!("olu-dprs-{}-{name}.pass", std::process::id()));
+    std::fs::write(&passfile, "42\n").unwrap();
+    olu_config::Config::from_toml(&format!(
+        r#"version = 1
+[api]
+listen = "127.0.0.1:0"
+[global.dprs]
+server = "{server}"
+login = "N0CALL-10"
+passcode_file = {passfile:?}
+[[global.dprs.source]]
+system = "RF"
+address = "127.0.0.1"
+peer = "N0RPT"
+stations = ["N0CALL"]
+[[system]]
+name = "RF"
+listen = "127.0.0.1:0"
+{rest}"#
+    ))
+    .unwrap()
+}
+
+/// Reads one gated line, then checks that nothing follows it.
+async fn one_line(server: &TcpListener) -> String {
+    let mut gated = login(server, "# logresp N0CALL-10 verified, server MOCK\r\n").await;
+    let (mut line, mut more) = (String::new(), String::new());
+    timeout(Duration::from_secs(3), gated.read_line(&mut line)).await.unwrap().unwrap();
+    assert!(timeout(Duration::from_millis(250), gated.read_line(&mut more)).await.is_err(), "{more}");
+    line
+}
+
+/// A YSF voice call with a position in its data channel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gates_ysf_positions_from_the_listed_gateway() {
+    use olu_ysf::voice::{set_dch, CallBuilder};
+    use olu_ysf::{Callsign, Packet};
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cfg = gate_config(server.local_addr().unwrap(), "ysf", "mode = \"ysf-reflector\"\nreflector_name = \"TEST\"\n");
+    let passfile = cfg.global.dprs.as_ref().unwrap().passcode_file.clone();
+    let h = olud::start(cfg).await.unwrap();
+    std::fs::remove_file(passfile).unwrap();
+    let to = h.addrs["RF"];
+    let talk = |gateway: &'static str, src: &'static str| async move {
+        let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        sock.connect(to).await.unwrap();
+        sock.send(&Packet::Poll(Callsign::new(gateway)).encode()).await.unwrap();
+        let mut buf = [0; 64];
+        timeout(Duration::from_secs(3), sock.recv(&mut buf)).await.unwrap().unwrap();
+        // 35 45.00 N, 078 38.40 W, from a handheld.
+        let mut block = [0u8; 20];
+        block[1..5].copy_from_slice(&[0x22, 0x62, 0x5F, 0x30]);
+        block[5..14].copy_from_slice(&[b'3', b'5', b'4', b'U', b'0', b'P', 78 + 28, 38 + 28, 40 + 28]);
+        block[18] = 0x03;
+        block[19] = block.iter().fold(0, |s: u8, b| s.wrapping_add(*b));
+        let mut b = CallBuilder::new(Callsign::new(gateway), Callsign::new(src));
+        let mut frames = vec![b.header()];
+        for n in 0..16u8 {
+            let mut f = b.voice(&[[0; 7]; 5]);
+            let mut fich = f.fich().unwrap();
+            (fich.fn_, fich.ft) = (n % 8, 7);
+            f.radio[5..30].copy_from_slice(&fich.encode());
+            if n % 8 >= 6 {
+                let at = usize::from(n % 8 - 6) * 10;
+                set_dch(&mut f, block[at..at + 10].try_into().unwrap());
+            }
+            frames.push(f);
+        }
+        frames.push(b.terminator());
+        for f in frames {
+            sock.send(&f.encode()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    talk("N0LINK", "N0CALL").await;
+    talk("N0RPT", "N1USER").await;
+    assert!(timeout(Duration::from_millis(250), server.accept()).await.is_err());
+    talk("N0RPT-ND", "N0CALL-AL").await;
+    assert_eq!(one_line(&server).await, "N0CALL>APZOLU,C4FM*,qAR,N0CALL-10:!3545.00N/07838.40W[\r\n");
+    h.stop().await;
+}
+
+/// A DMR voice call with a GPS Info link control among its embedded signalling; the station is
+/// found by its radio ID in the user list.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gates_dmr_positions_by_radio_id() {
+    use olu_dmr::burst::CallBuilder;
+    use olu_dmr::lc::{Lc, LC_OPT_GROUP};
+    use olu_dmr::peer::{PeerClient, PeerClientConfig, UplinkState};
+    use olu_dmr::{Output, PeerConfig};
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dir = std::env::temp_dir().join(format!("olu-dprs-{}-users", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("radioid-users.csv"), "RADIO_ID,CALLSIGN,FIRST_NAME\n3120001,N0CALL,Al\n3120002,N1USER,Bo\n").unwrap();
+    let mut cfg = gate_config(server.local_addr().unwrap(), "dmr", "mode = \"ysf-reflector\"\nreflector_name = \"TEST\"\n");
+    cfg.global.callsign_lookup = true;
+    cfg.global.data_dir = Some(dir.to_string_lossy().into_owned());
+    let text = cfg.to_toml().replace("mode = \"ysf-reflector\"\nreflector_name = \"TEST\"", "mode = \"master\"\npassphrase = \"secret\"");
+    let text = text.lines().filter(|l| !l.starts_with("description") && !l.starts_with("poll_name") && !l.starts_with("max_clients")).collect::<Vec<_>>().join("\n");
+    let without = text.replace("callsign_lookup = true", "callsign_lookup = false");
+    assert!(olu_config::Config::from_toml(&without).unwrap_err().to_string().contains("callsign_lookup"));
+    let cfg = olu_config::Config::from_toml(&text).unwrap();
+    let passfile = cfg.global.dprs.as_ref().unwrap().passcode_file.clone();
+    let h = olud::start(cfg).await.unwrap();
+    std::fs::remove_file(passfile).unwrap();
+    let master = h.addrs["RF"];
+    for _ in 0..100 {
+        if !h.status.read().unwrap().callsigns.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let talk = |peer_id: u32, callsign: &'static str, src: u32| async move {
+        let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut peer = PeerClient::new(PeerClientConfig {
+            radio_id: peer_id,
+            master,
+            passphrase: "secret".into(),
+            config: PeerConfig { callsign: callsign.into(), ..Default::default() },
+            options: None,
+            loose: false,
+            max_missed: 3,
+            acls: vec![],
+        });
+        let send = |outs: Vec<Output>| {
+            let sock = &sock;
+            async move {
+                for o in outs {
+                    if let Output::Send(a, b) = o {
+                        sock.send_to(&b, a).await.unwrap();
+                    }
+                }
+            }
+        };
+        send(peer.tick(std::time::Instant::now())).await;
+        while peer.state() != UplinkState::Connected {
+            let mut buf = [0; 512];
+            let (n, from) = timeout(Duration::from_secs(3), sock.recv_from(&mut buf)).await.unwrap().unwrap();
+            send(peer.handle(&buf[..n], from, std::time::Instant::now())).await;
+        }
+        let voice = || CallBuilder::new(Lc::new(LC_OPT_GROUP, 9, src), 1, false, src);
+        let mut frames = vec![voice().header()];
+        // Voice link control, the position, voice link control again.
+        for lc in [Lc::new(LC_OPT_GROUP, 9, src), Lc([0x08, 0, 0x03, 0x90, 0x28, 0x0D, 0x32, 0xD8, 0x2E]), Lc::new(LC_OPT_GROUP, 9, src)] {
+            let mut b = CallBuilder::new(lc, 1, false, src);
+            frames.extend((0..6).map(|_| b.voice(&[[0; 9]; 3])));
+        }
+        frames.push(voice().terminator());
+        for mut f in frames {
+            (f.src, f.dst, f.bits) = (src, 9, f.bits & 0x3F);
+            send(peer.send_dmrd(&f)).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    talk(312_001, "N0LINK", 3_120_001).await;
+    talk(312_002, "N0RPT", 3_120_002).await;
+    talk(312_004, "N0RPT", 3_129_999).await;
+    assert!(timeout(Duration::from_millis(250), server.accept()).await.is_err());
+    talk(312_003, "N0RPT", 3_120_001).await;
+    assert_eq!(one_line(&server).await, "N0CALL>APZOLU,DMR*,qAR,N0CALL-10:!3545.00N/07838.40W/\r\n");
+    h.stop().await;
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -1,6 +1,7 @@
 # D-PRS with OpenLink Universal
 
-OpenLink can send positions from a directly connected D-STAR or M17 RF gateway to APRS-IS.
+OpenLink can send positions from a directly connected D-STAR, M17, YSF or DMR RF
+gateway to APRS-IS, and show them on the map of its Weather page.
 
 - D-STAR: stations select GPS-A (also called D-PRS or DV-A) in their radio. This gate accepts
   uncompressed position reports.
@@ -8,11 +9,19 @@ OpenLink can send positions from a directly connected D-STAR or M17 RF gateway t
   specification. OpenLink writes the APRS report, with course, speed and altitude when the
   station sends them.
 
-Same-mode bridges still carry the original data. Other modes' positions are not sent.
+- YSF: radios send their position in the data channel of V/D voice calls (GPS on, in the
+  radio's settings). The layout is known from other programs, not from a published specification,
+  and has not been checked against a real radio here.
+- DMR: radios that send GPS in the embedded signalling of voice calls (GPS Info, ETSI TS 102
+  361-2). Positions off by more than 2 km are not used. Positions sent as data calls (LRRP and
+  other makers' formats) are not read. They follow ordinary DMR rules, so give their talkgroup its
+  own bridge to pass them on.
+
+Same-mode bridges still carry the original data.
 
 ## Configure a source
 
-Set up a D-STAR or M17 reflector in OpenLink, then add a block like this to the configuration.
+Set up a D-STAR, M17 or YSF reflector or a DMR master in OpenLink, then add a block like this to the configuration.
 Use your own APRS-IS login and passcode, and make the passcode file readable by the daemon.
 The file should contain the passcode on one line.
 
@@ -30,7 +39,11 @@ peer = "N0RPT"
 stations = ["N0CALL"]
 ```
 
-- `system` is the receiving OpenLink reflector. `address` is the UDP source IP of the
+A YSF reflector or DMR master has no modules: leave `modules` out. For DMR, also turn on
+`callsign_lookup` under `[global]`, since a DMR radio sends only its ID. `stations` still lists
+callsigns, and a radio ID missing from the user list is not reported.
+
+- `system` is the receiving OpenLink reflector or master. `address` is the UDP source IP of the
   direct RF gateway, and `peer` is the callsign it links with. Prefer a private or protected
   network for that link.
 - `stations` lists the radio callsigns that have opted in, without an SSID or module letter.
@@ -40,7 +53,17 @@ stations = ["N0CALL"]
 - A source should carry directly heard RF and have only one APRS-IS gate. Leave remote
   reflector links and gateways that already publish the same traffic out of the source list.
 - APRS-IS publication makes the positions available to other APRS-IS users. OpenLink does
-  not put coordinates in its dashboard, call history or event stream.
+  not put coordinates in its call history, event stream or public pages.
+
+## Show stations on the map
+
+With `show_on_map = true` under `[global.dprs]`, the Weather page's map also shows the listed
+stations, each where it last reported, for an hour. Only logged-in users see them
+(`GET /api/v1/positions`); without `api.users_file` nobody does. Positions are kept in memory
+and cleared when the D-PRS settings change. The map shows only positions the
+gate accepts for APRS-IS, and still shows them while APRS-IS cannot be reached.
+
+## Applying it
 
 Run `olud check --config /path/to/olu.toml` before applying the settings. Configuration without
 `[global.dprs]` leaves the gate off. Applying global D-PRS changes restarts the engine. Restart

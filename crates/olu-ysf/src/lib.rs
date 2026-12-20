@@ -6,6 +6,7 @@ pub mod client;
 pub mod fec;
 pub mod fich;
 pub mod frame;
+pub mod gps;
 pub mod reflector;
 pub mod voice;
 
