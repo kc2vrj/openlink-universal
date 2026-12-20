@@ -137,6 +137,9 @@ pub struct Status {
     /// Callsigns for radio IDs (empty unless global.callsign_lookup).
     #[serde(skip)]
     pub callsigns: Arc<crate::callsigns::Directory>,
+    /// Callsigns for NXDN radio IDs (loaded only for NXDN position sources).
+    #[serde(skip)]
+    pub nxdn_callsigns: Arc<crate::callsigns::Directory>,
     /// Announcements (kept in data_dir; empty and unsaveable without one).
     #[serde(skip)]
     pub announce: Arc<crate::announce::Store>,

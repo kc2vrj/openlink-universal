@@ -8,6 +8,9 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime};
 
 const FILE: &str = "radioid-users.csv";
+/// NXDN radio IDs, which are not DMR IDs, in the same layout.
+pub const NXDN_FILE: &str = "radioid-nxdn.csv";
+pub const NXDN_URL: &str = "https://database.radioid.net/static/nxdn.csv";
 /// How often the list is fetched again.
 pub const REFRESH: Duration = Duration::from_secs(24 * 3600);
 const USER_AGENT: &str = concat!("OpenLinkUniversal/", env!("CARGO_PKG_VERSION"), " (callsign lookup)");
@@ -113,10 +116,6 @@ pub(crate) fn write_private(p: &Path, data: &[u8]) -> std::io::Result<()> {
     std::io::Write::write_all(&mut f, data)
 }
 
-fn path(dir: &Path) -> PathBuf {
-    dir.join(FILE)
-}
-
 fn age(p: &Path) -> Option<Duration> {
     std::fs::metadata(p).ok()?.modified().ok().and_then(|t| SystemTime::now().duration_since(t).ok())
 }
@@ -137,8 +136,13 @@ fn download(url: &str, dest: &Path) -> anyhow::Result<usize> {
 /// Loads the kept list, then keeps it fresh: fetched now if missing or older than a day, then
 /// daily. Runs until the process ends.
 pub fn start(dir: PathBuf, url: String, d: Arc<Directory>) {
+    start_list(dir, FILE, url, d, "callsign list");
+}
+
+/// The same for another list in the same layout, kept as `file`.
+pub fn start_list(dir: PathBuf, file: &'static str, url: String, d: Arc<Directory>, what: &'static str) {
     tokio::spawn(async move {
-        let p = path(&dir);
+        let p = dir.join(file);
         let load = |p: PathBuf, d: Arc<Directory>| async move {
             let r = tokio::task::spawn_blocking(move || std::fs::read_to_string(&p).map(|s| parse(&s))).await;
             if let Ok(Ok(m)) = r {
@@ -147,7 +151,7 @@ pub fn start(dir: PathBuf, url: String, d: Arc<Directory>) {
         };
         load(p.clone(), d.clone()).await;
         if !d.is_empty() {
-            tracing::info!(users = d.len(), "callsign list loaded");
+            tracing::info!(users = d.len(), list = what, "loaded");
         }
         loop {
             let wait = age(&p).map_or(Duration::ZERO, |a| REFRESH.saturating_sub(a));
@@ -156,13 +160,13 @@ pub fn start(dir: PathBuf, url: String, d: Arc<Directory>) {
             match tokio::task::spawn_blocking(move || download(&u, &dest)).await {
                 Ok(Ok(n)) => {
                     load(p.clone(), d.clone()).await;
-                    tracing::info!(users = n, "callsign list refreshed");
+                    tracing::info!(users = n, list = what, "refreshed");
                 }
                 Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "callsign list not refreshed; trying again in an hour");
+                    tracing::warn!(error = %e, list = what, "not refreshed; trying again in an hour");
                     tokio::time::sleep(Duration::from_secs(3600)).await;
                 }
-                Err(e) => tracing::warn!(error = %e, "callsign list task failed"),
+                Err(e) => tracing::warn!(error = %e, list = what, "download task failed"),
             }
             if age(&p).is_none_or(|a| a >= REFRESH) {
                 // The file could not be written or dated: do not spin.

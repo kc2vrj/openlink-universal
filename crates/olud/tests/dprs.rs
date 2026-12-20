@@ -546,3 +546,106 @@ async fn map_without_aprs_is() {
     assert_eq!(h.status.read().unwrap().positions.len(), 1);
     h.stop().await;
 }
+
+/// NXDN: a position data call from a linked gateway, credited by the NXDN ID list.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nxdn_positions_by_nxdn_id() {
+    use olu_nxdn::gps::{MSG_DCALL, MSG_DCALL_HDR};
+    let dir = std::env::temp_dir().join(format!("olu-dprs-{}-nxdn", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("radioid-users.csv"), "RADIO_ID,CALLSIGN,FIRST_NAME\n3120001,N9DMR,Al\n").unwrap();
+    std::fs::write(dir.join("radioid-nxdn.csv"), "RADIO_ID,CALLSIGN,FIRST_NAME\n1234,W1NXD,Al\n").unwrap();
+    let text = format!(
+        r#"version = 1
+
+[api]
+listen = "127.0.0.1:0"
+public_dashboard = true
+
+[global]
+callsign_lookup = true
+data_dir = {dir:?}
+
+[global.dprs]
+show_on_map = true
+
+[[global.dprs.source]]
+system = "NX"
+stations = ["*"]
+
+[[system]]
+name = "NX"
+mode = "nxdn-reflector"
+listen = "127.0.0.1:0"
+tg = 440
+"#
+    );
+    let without = text.replace("callsign_lookup = true", "callsign_lookup = false");
+    assert!(olu_config::Config::from_toml(&without).unwrap_err().to_string().contains("callsign_lookup"));
+    let h = olud::start(olu_config::Config::from_toml(&text).unwrap()).await.unwrap();
+    for _ in 0..100 {
+        if !h.status.read().unwrap().nxdn_callsigns.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!h.status.read().unwrap().nxdn_callsigns.is_empty(), "NXDN ID list loaded");
+    let gw = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    gw.connect(h.addrs["NX"]).await.unwrap();
+    let poll = olu_nxdn::Packet::Poll { callsign: olu_nxdn::Callsign::new("N0GW"), tg: 440 }.encode();
+    gw.send(&poll).await.unwrap();
+    let mut buf = [0u8; 64];
+    timeout(Duration::from_secs(2), gw.recv(&mut buf)).await.unwrap().unwrap();
+    let sentence = "GPRMC,123519,A,4045.000,N,07402.000,W,000.0,000.0,201226,,";
+    let sum = sentence.bytes().fold(0u8, |a, b| a ^ b);
+    let mut data = vec![0x06];
+    data.extend_from_slice(format!("${sentence}*{sum:02X}\r\n").as_bytes());
+    let send_call = |src: u16| {
+        let mut frames = vec![];
+        let mut hdr = [0u8; 33];
+        hdr[0] = 0x90;
+        hdr[2] = MSG_DCALL_HDR;
+        frames.push(hdr);
+        let blocks: Vec<&[u8]> = data.chunks(20).collect();
+        for (i, b) in blocks.iter().enumerate() {
+            let mut f = [0u8; 33];
+            f[0] = 0x92;
+            f[2] = MSG_DCALL;
+            f[3] = (blocks.len() - 1 - i) as u8;
+            f[4..4 + b.len()].copy_from_slice(b);
+            frames.push(f);
+        }
+        // The release that ends the call and frees the reflector.
+        let mut end = [0u8; 33];
+        end[0] = 0x9C;
+        end[2] = 0x08;
+        frames.push(end);
+        let last = frames.len() - 1;
+        frames.into_iter().enumerate().map(move |(i, frame)| {
+            let flags = if i == last { 0x0B } else { 0x03 };
+            olu_nxdn::DataFrame { src, dst: 440, flags, frame, stream_id: 0 }.encode()
+        })
+    };
+    // An ID that is not on the list: no position.
+    for p in send_call(999) {
+        gw.send(&p).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(h.status.read().unwrap().positions.is_empty());
+    for p in send_call(1234) {
+        gw.send(&p).await.unwrap();
+    }
+    let mut seen = None;
+    for _ in 0..100 {
+        if let Some(p) = h.status.read().unwrap().positions.first() {
+            seen = Some((p.callsign.clone(), p.mode, p.latitude, p.longitude));
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (call, mode, lat, lon) = seen.expect("a position on the map");
+    assert_eq!((call.as_str(), mode), ("W1NXD", "NXDN"));
+    assert!((lat - 40.75).abs() < 1e-3 && (lon + 74.0333).abs() < 1e-3, "{lat} {lon}");
+    h.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

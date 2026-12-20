@@ -3,6 +3,7 @@
 
 pub mod client;
 pub mod frame;
+pub mod gps;
 pub mod reflector;
 pub mod voice;
 

@@ -1,5 +1,5 @@
-//! A receive-only position gate to APRS-IS for explicitly selected local D-STAR, M17, YSF
-//! and DMR ingress.
+//! A receive-only position gate to APRS-IS for explicitly selected local D-STAR, M17, YSF,
+//! DMR and NXDN ingress.
 use crate::dstar::DstarMachine;
 use crate::m17::M17Machine;
 use crate::status::{now_ms, Heard, Shared};
@@ -433,6 +433,80 @@ impl DmrTap {
                 .out
                 .try_send(report(station, "DMR", &position.into()))
                 .is_ok();
+        }
+    }
+}
+
+impl From<olu_nxdn::gps::Position> for Fix {
+    fn from(p: olu_nxdn::gps::Position) -> Fix {
+        Fix {
+            latitude: p.latitude,
+            longitude: p.longitude,
+            symbol: '/',
+            altitude_m: None,
+            velocity: p.velocity,
+        }
+    }
+}
+
+/// Reads the position NXDN radios send as a data call, from a gateway linked to a reflector.
+/// The NXDN ID's callsign comes from the NXDN ID list.
+pub(crate) struct NxdnTap {
+    sources: Vec<DprsSource>,
+    callsigns: Arc<Directory>,
+    /// The reflector has one talker at a time.
+    sender: Option<(SocketAddr, u16)>,
+    decoder: olu_nxdn::gps::Decoder,
+    out: mpsc::Sender<Report>,
+}
+
+impl NxdnTap {
+    pub(crate) fn new(
+        cfg: &Dprs,
+        system: &str,
+        callsigns: Arc<Directory>,
+        out: mpsc::Sender<Report>,
+    ) -> Option<Self> {
+        let sources = sources(cfg, system);
+        (!sources.is_empty()).then(|| Self {
+            sources,
+            callsigns,
+            sender: None,
+            decoder: Default::default(),
+            out,
+        })
+    }
+
+    pub(crate) fn receive(
+        &mut self,
+        machine: &crate::nxdn::NxdnMachine,
+        from: SocketAddr,
+        frame: &olu_nxdn::DataFrame,
+    ) {
+        let crate::nxdn::NxdnMachine::Reflector(reflector) = machine else {
+            return;
+        };
+        let sender = Some((from, frame.src));
+        if self.sender != sender {
+            self.sender = sender;
+            self.decoder = Default::default();
+        }
+        let Some(position) = self.decoder.push(&frame.frame) else {
+            return;
+        };
+        let Some((station, _)) = self.callsigns.lookup(u32::from(frame.src)) else {
+            return;
+        };
+        let station = base(&station);
+        let Some(gateway) = reflector.clients().find(|c| c.address == from) else {
+            return;
+        };
+        if self
+            .sources
+            .iter()
+            .any(|s| listed(s, from, &gateway.callsign, station))
+        {
+            let _ = self.out.try_send(report(station, "NXDN", &position.into()));
         }
     }
 }
