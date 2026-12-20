@@ -525,7 +525,11 @@ impl<'a> Ctx<'a> {
             self.insert_status(&s.name, mode, Some(local), "starting");
             let rx = r.m17.join(&s.name);
             self.started(s, mode, Some(local));
-            return Ok((tokio::spawn(m17::system_task(s.name.clone(), sock, machine, link_remote, rx, r.m17.to.clone(), status.clone(), stop)), Fam::M17, Some(local)));
+            let dprs = match (&machine, &self.cfg.global.dprs, &r.dprs) {
+                (m17::M17Machine::Reflector(_), Some(cfg), Some(out)) => crate::dprs::M17Tap::new(cfg, &s.name, out.clone()),
+                _ => None,
+            };
+            return Ok((tokio::spawn(m17::system_task(s.name.clone(), sock, machine, link_remote, rx, r.m17.to.clone(), status.clone(), dprs, stop)), Fam::M17, Some(local)));
         }
         if s.mode.is_ysf() {
             let (machine, mode) = match &s.mode {

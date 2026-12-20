@@ -5,6 +5,7 @@ pub mod address;
 pub mod client;
 pub mod crc;
 pub mod frame;
+pub mod gnss;
 pub mod reflector;
 
 pub use address::Address;

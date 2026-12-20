@@ -27,9 +27,9 @@ impl Position {
                 && source[..7].eq_ignore_ascii_case(station))
     }
 
-    pub fn gated_line(&self, login: &str) -> String {
-        let (header, payload) = self.line.split_at(self.payload_start);
-        format!("{header},qAR,{login}{payload}\r\n")
+    /// The source, destination and path, as sent.
+    pub fn header(&self) -> &str {
+        &self.line[..self.payload_start]
     }
 
     pub fn payload(&self) -> &str {
@@ -237,10 +237,8 @@ mod tests {
         assert_eq!(positions.len(), 1);
         assert!(positions[0].matches_station("AE5PL"));
         assert!(!positions[0].matches_station("AE5P"));
-        assert_eq!(
-            positions[0].gated_line("N0CALL-10"),
-            "AE5PL-T>API282,DSTAR*,qAR,N0CALL-10:!3302.39N/09644.66W>/\r\n"
-        );
+        assert_eq!(positions[0].header(), "AE5PL-T>API282,DSTAR*");
+        assert_eq!(positions[0].payload(), "!3302.39N/09644.66W>/");
     }
 
     #[test]
