@@ -6,6 +6,9 @@
 - OpenBridge calls refused by the talkgroup, subscriber or slot rules have their own counter
   (`olu_system_dropped_filtered_total`) and one log line per call with the reason and talkgroup.
   They were counted as malformed.
+- The `tcd` vocoder library no longer loses over 500 KB each time a vocoder starts. Rebuild it
+  with `providers/tcd/build.sh` and restart olud.
+- `olu_process_swap_bytes` reports olud's memory in swap, and the soak recorder counts it.
 - The install script verifies the package checksum and can install a named release.
 
 ## 1.1.0-beta.1

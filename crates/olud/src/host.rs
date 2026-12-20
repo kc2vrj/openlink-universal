@@ -27,6 +27,8 @@ pub struct Host {
     pub cpu_percent: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rss_bytes: Option<u64>,
+    /// Memory of olud the kernel has moved to swap: a leak can show here and not in `rss_bytes`.
+    pub swap_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threads: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,6 +110,7 @@ impl Sampler {
             }
             if let Some(s) = read("/proc/self/status") {
                 h.threads = s.lines().find(|l| l.starts_with("Threads:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse().ok());
+                h.swap_bytes = s.lines().find_map(|l| l.strip_prefix("VmSwap:")).and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok()).map(|kb| kb * 1024);
             }
             h.open_fds = std::fs::read_dir("/proc/self/fd").ok().map(|d| d.count() as u64);
             if let Some(s) = read("/proc/loadavg") {
@@ -147,6 +150,7 @@ mod tests {
     fn samples_this_process() {
         let s = Sampler::default();
         let h = s.sample(1);
+        assert!(h.swap_bytes.is_some());
         assert!(h.rss_bytes.unwrap() > 0 && h.threads.unwrap() >= 1 && h.cpu_seconds.is_some());
     }
 }

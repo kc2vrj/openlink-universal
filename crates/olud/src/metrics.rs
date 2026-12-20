@@ -120,6 +120,10 @@ pub fn render(st: &Status, host: &Host, codecs: &[(String, Option<olu_codec::dvs
         o.help("olu_process_resident_memory_bytes", "gauge", "Resident memory of olud.");
         o.v("olu_process_resident_memory_bytes", &[], v as f64);
     }
+    if let Some(v) = host.swap_bytes {
+        o.help("olu_process_swap_bytes", "gauge", "Memory of olud moved to swap.");
+        o.v("olu_process_swap_bytes", &[], v as f64);
+    }
     if let Some(v) = host.threads {
         o.help("olu_process_threads", "gauge", "Threads of olud.");
         o.v("olu_process_threads", &[], v as f64);

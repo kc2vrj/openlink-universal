@@ -1,6 +1,6 @@
 # Soak test
 
-Records a running olud's metrics every 5 minutes and reports on them: memory growth, CPU,
+Records a running olud's metrics every 5 minutes and reports on them: memory growth (swap included), CPU,
 threads and open files, restarts, systems down, dropped packets and codec errors.
 
 ```sh

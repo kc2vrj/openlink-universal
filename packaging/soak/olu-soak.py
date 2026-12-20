@@ -6,7 +6,7 @@
 
 A sample is one CSV row: the time, olud's uptime, memory, CPU, threads and open files, calls on
 air, each system's state and peers, packets dropped and transcoder counters. The report gives
-memory growth per day (a fit over the samples after the first hour), restarts, CPU use, the
+memory (resident and swap) growth per day (a fit over the samples after the first hour), restarts, CPU use, the
 times each system was down, and dropped packets and codec errors over the run.
 """
 
@@ -21,7 +21,7 @@ import urllib.request
 
 URL = "http://127.0.0.1:8080/metrics"
 OUT = "/var/log/olu-soak.csv"
-FIELDS = ["time", "uptime_s", "rss_bytes", "cpu_s", "threads", "fds", "calls", "systems", "dropped", "xc_streams", "xc_frames_out", "xc_codec_errors", "xc_max_us"]
+FIELDS = ["time", "uptime_s", "rss_bytes", "swap_bytes", "cpu_s", "threads", "fds", "calls", "systems", "dropped", "xc_streams", "xc_frames_out", "xc_codec_errors", "xc_max_us"]
 LINE = re.compile(r'^([a-z_]+)(?:\{(.*)\})?\s+(\S+)$')
 
 
@@ -61,6 +61,7 @@ def record(a):
         row.update(
             uptime_s=int(total(ms, "olu_process_uptime_seconds")),
             rss_bytes=int(total(ms, "olu_process_resident_memory_bytes")),
+            swap_bytes=int(total(ms, "olu_process_swap_bytes")),
             cpu_s=round(total(ms, "olu_process_cpu_seconds_total"), 2),
             threads=int(total(ms, "olu_process_threads")),
             fds=int(total(ms, "olu_process_open_fds")),
@@ -114,10 +115,12 @@ def report(a):
         hrs = (int(a1["time"]) - int(a0["time"])) / 3600
         settled = [r for r in run if int(r["uptime_s"]) >= 3600] or run
         xs = [int(r["time"]) / 86400 for r in settled]
-        rss = [int(r["rss_bytes"]) / 2**20 for r in settled]
+        # With swap: a leak pushed out to swap does not show in resident memory.
+        swap = [int(r.get("swap_bytes") or 0) / 2**20 for r in settled]
+        rss = [int(r["rss_bytes"]) / 2**20 + s for r, s in zip(settled, swap)]
         cpu = (float(a1["cpu_s"]) - float(a0["cpu_s"])) / max(1, int(a1["time"]) - int(a0["time"])) * 100
         print(f"\nrun {i}: {hrs:.1f} h")
-        print(f"  memory: {min(rss):.0f}-{max(rss):.0f} MB, growth {slope(xs, rss):+.1f} MB/day (after the first hour)")
+        print(f"  memory: {min(rss):.0f}-{max(rss):.0f} MB, growth {slope(xs, rss):+.1f} MB/day, of it in swap at most {max(swap):.0f} MB (after the first hour)")
         print(f"  cpu: {cpu:.2f}% of a core on average")
         print(f"  threads: {min(int(r['threads']) for r in run)}-{max(int(r['threads']) for r in run)}, open files: {min(int(r['fds']) for r in run)}-{max(int(r['fds']) for r in run)}")
         print(f"  dropped packets: {int(a1['dropped']) - int(a0['dropped'])}; transcoded streams: {int(a1['xc_streams']) - int(a0['xc_streams'])}, codec errors: {int(a1['xc_codec_errors']) - int(a0['xc_codec_errors'])}, slowest frame: {max(int(r['xc_max_us']) for r in run)} us")

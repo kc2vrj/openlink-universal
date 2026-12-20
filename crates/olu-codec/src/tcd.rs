@@ -206,4 +206,32 @@ mod tests {
             assert!(share > 0.8, "{}: {share}", p.name());
         }
     }
+
+    /// With OLU_TCD_LIB set: starting and dropping vocoders gives their memory back.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn vocoders_are_freed_if_built() {
+        let Ok(path) = std::env::var("OLU_TCD_LIB") else {
+            eprintln!("OLU_TCD_LIB not set: skipped");
+            return;
+        };
+        let resident_kb = || -> usize {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let line = status.lines().find(|l| l.starts_with("VmRSS:")).unwrap();
+            line.split_ascii_whitespace().nth(1).unwrap().parse().unwrap()
+        };
+        let t = Tcd::load(&path).unwrap();
+        let cycle = |n: usize| {
+            for _ in 0..n {
+                for p in PROFILES {
+                    drop((t.encoder(p).unwrap(), t.decoder(p).unwrap()));
+                }
+            }
+        };
+        cycle(5);
+        let before = resident_kb();
+        cycle(25);
+        let grown = resident_kb().saturating_sub(before);
+        assert!(grown < 20_000, "200 vocoders left {grown} KB behind");
+    }
 }
