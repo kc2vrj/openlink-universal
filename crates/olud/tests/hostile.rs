@@ -337,7 +337,11 @@ async fn hostile_traffic_is_survived() {
     // rate (50/s, burst 100) from one source.
     let by_name = |n: &str| systems.iter().find(|(x, _)| x == n).unwrap().1;
     let one = UdpSocket::bind("127.0.0.1:0").unwrap();
-    for _ in 0..2000 {
+    for i in 0..2000 {
+        // In bursts: on a busy host, all at once overflows the kernel's buffer uncounted.
+        if i % 50 == 0 {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
         one.send_to(&[b"YSFP".as_slice(), b"N0CALL    "].concat(), by_name("DENIED")).unwrap();
         one.send_to(&[b"YSFP".as_slice(), b"N0CALL    "].concat(), by_name("LIMITED")).unwrap();
     }
