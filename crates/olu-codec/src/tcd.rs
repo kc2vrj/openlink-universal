@@ -215,6 +215,17 @@ mod tests {
             eprintln!("OLU_TCD_LIB not set: skipped");
             return;
         };
+        // Memory is counted for the whole process: run in one of its own, away from other tests.
+        if std::env::var_os("OLU_TEST_ALONE").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tcd::tests::vocoders_are_freed_if_built", "--nocapture"])
+                .env("OLU_TEST_ALONE", "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && text.contains("1 passed"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+            return;
+        }
         let resident_kb = || -> usize {
             let status = std::fs::read_to_string("/proc/self/status").unwrap();
             let line = status.lines().find(|l| l.starts_with("VmRSS:")).unwrap();
