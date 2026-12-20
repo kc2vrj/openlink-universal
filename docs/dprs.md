@@ -10,8 +10,8 @@ gateway to APRS-IS, and show them on the map of its Weather page.
   station sends them.
 
 - YSF: radios send their position in the data channel of V/D voice calls (GPS on, in the
-  radio's settings). The layout is known from other programs, not from a published specification,
-  and has not been checked against a real radio here.
+  radio's settings). The layout is known from other programs, not from a published specification.
+  It has been checked with one real radio, in V/D mode 1. VW (voice wide) calls carry no position.
 - DMR: radios that send GPS in the embedded signalling of voice calls (GPS Info, ETSI TS 102
   361-2). Positions off by more than 2 km are not used. Positions sent as data calls (LRRP and
   other makers' formats) are not read. They follow ordinary DMR rules, so give their talkgroup its
