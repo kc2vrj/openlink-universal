@@ -56,12 +56,14 @@ impl Dprs {
                 .iter()
                 .find(|s| s.name == source.system)
                 .and_then(|s| match &s.mode {
-                    Mode::DstarReflector { modules, .. } => Some(modules),
+                    Mode::DstarReflector { modules, .. } | Mode::M17Reflector { modules, .. } => {
+                        Some(modules)
+                    }
                     _ => None,
                 });
             let Some(allowed) = allowed else {
                 return Err(invalid(format!(
-                    "{} is not a D-STAR reflector",
+                    "{} is not a D-STAR or M17 reflector",
                     source.system
                 )));
             };

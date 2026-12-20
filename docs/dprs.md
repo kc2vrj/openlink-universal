@@ -1,12 +1,18 @@
 # D-PRS with OpenLink Universal
 
-OpenLink can send GPS-A positions from a directly connected D-STAR RF gateway to APRS-IS.
-Stations select GPS-A (also called D-PRS or DV-A) in their radio. This gate accepts
-uncompressed position reports. Same-mode D-STAR bridges still carry the original slow data.
+OpenLink can send positions from a directly connected D-STAR or M17 RF gateway to APRS-IS.
+
+- D-STAR: stations select GPS-A (also called D-PRS or DV-A) in their radio. This gate accepts
+  uncompressed position reports.
+- M17: stations send GNSS position data in the META field, in the layout of version 2 of the M17
+  specification. OpenLink writes the APRS report, with course, speed and altitude when the
+  station sends them.
+
+Same-mode bridges still carry the original data. Other modes' positions are not sent.
 
 ## Configure a source
 
-Set up a D-STAR reflector in OpenLink, then add a block like this to the configuration.
+Set up a D-STAR or M17 reflector in OpenLink, then add a block like this to the configuration.
 Use your own APRS-IS login and passcode, and make the passcode file readable by the daemon.
 The file should contain the passcode on one line.
 
@@ -27,8 +33,9 @@ stations = ["N0CALL"]
 - `system` is the receiving OpenLink reflector. `address` is the UDP source IP of the
   direct RF gateway, and `peer` is the callsign it links with. Prefer a private or protected
   network for that link.
-- `stations` lists the radio callsigns that have opted in. Use the base D-STAR MY callsign
-  without the APRS SSID. OpenLink checks that the GPS-A sender matches it. Add source tables
+- `stations` lists the radio callsigns that have opted in, without an SSID or module letter.
+  For D-STAR, OpenLink checks that the GPS-A sender matches the MY callsign. An M17 station
+  appears on APRS under the callsign it transmits, with its SSID if it sends one. Add source tables
   for additional gateways or modules.
 - A source should carry directly heard RF and have only one APRS-IS gate. Leave remote
   reflector links and gateways that already publish the same traffic out of the source list.
@@ -41,7 +48,7 @@ the service after replacing the passcode file. Remove a D-PRS source before dele
 reflector or removing a module the source uses.
 
 The gate connects when it has a position to send, waits for a verified APRS-IS login, and
-adds the GPS-A qAR path. It forwards at most one report per transmission, limits reports
+adds the qAR path. It forwards at most one report per transmission, limits reports
 from the same APRS sender to one per 30 seconds, and suppresses identical repeats for
 60 seconds across all configured sources. It drops RF-only and already-gated packets.
 

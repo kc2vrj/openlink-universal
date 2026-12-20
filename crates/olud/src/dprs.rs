@@ -1,8 +1,11 @@
-//! A receive-only GPS-A gate for explicitly selected local D-STAR ingress.
+//! A receive-only position gate to APRS-IS for explicitly selected local D-STAR and M17 ingress.
 use crate::dstar::DstarMachine;
+use crate::m17::M17Machine;
 use olu_config::{Dprs, DprsSource};
-use olu_dstar::dprs::{Decoder, Position};
+use olu_dstar::dprs::{valid_address, Decoder};
 use olu_dstar::DvFrame;
+use olu_m17::gnss::{Position, Station};
+use olu_m17::StreamFrame;
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
@@ -18,9 +21,20 @@ const MIN_INTERVAL: Duration = Duration::from_secs(30);
 const DUPLICATE_TTL: Duration = Duration::from_secs(60);
 const MAX_RECENT: usize = 1024;
 
+/// One station's position as an APRS packet, before the gate adds its own path.
 pub(crate) struct Report {
-    position: Position,
+    source: String,
+    header: String,
+    payload: String,
     received: Instant,
+}
+
+fn sources(cfg: &Dprs, system: &str) -> Vec<DprsSource> {
+    cfg.sources
+        .iter()
+        .filter(|s| s.system == system)
+        .cloned()
+        .collect()
 }
 
 struct Incoming {
@@ -41,12 +55,7 @@ pub(crate) struct Tap {
 
 impl Tap {
     pub(crate) fn new(cfg: &Dprs, system: &str, out: mpsc::Sender<Report>) -> Option<Self> {
-        let sources: Vec<_> = cfg
-            .sources
-            .iter()
-            .filter(|s| s.system == system)
-            .cloned()
-            .collect();
+        let sources = sources(cfg, system);
         (!sources.is_empty()).then_some(Self {
             sources,
             active: HashMap::new(),
@@ -119,7 +128,9 @@ impl Tap {
                         current.reported = self
                             .out
                             .try_send(Report {
-                                position,
+                                source: position.source().into(),
+                                header: position.header().into(),
+                                payload: position.payload().into(),
                                 received: now,
                             })
                             .is_ok();
@@ -131,6 +142,108 @@ impl Tap {
             }
         }
     }
+}
+
+/// The callsign of an M17 address without its module letter, SSID or other suffix.
+fn m17_base(address: &str) -> &str {
+    address.split([' ', '-', '/', '.']).next().unwrap_or_default()
+}
+
+/// Reads the position in the link setup data of M17 streams accepted from a linked gateway.
+pub(crate) struct M17Tap {
+    sources: Vec<DprsSource>,
+    /// The last stream reported on each module: one report per transmission.
+    reported: HashMap<char, (SocketAddr, u16)>,
+    out: mpsc::Sender<Report>,
+}
+
+impl M17Tap {
+    pub(crate) fn new(cfg: &Dprs, system: &str, out: mpsc::Sender<Report>) -> Option<Self> {
+        let sources = sources(cfg, system);
+        (!sources.is_empty()).then(|| Self {
+            sources,
+            reported: HashMap::new(),
+            out,
+        })
+    }
+
+    pub(crate) fn receive(
+        &mut self,
+        machine: &M17Machine,
+        from: SocketAddr,
+        module: char,
+        frame: &StreamFrame,
+    ) {
+        let M17Machine::Reflector(reflector) = machine else {
+            return;
+        };
+        let stream = (from, frame.stream_id);
+        if self.reported.get(&module) == Some(&stream) {
+            return;
+        }
+        let Some(position) = Position::from_lsf(&frame.lsf) else {
+            return;
+        };
+        let Some(client) = reflector.clients().find(|c| c.address == from) else {
+            return;
+        };
+        let ip = olu_core::net::canonical(from.ip());
+        let sender = frame.lsf.src.to_string();
+        let station = m17_base(&sender);
+        if !self.sources.iter().any(|s| {
+            olu_core::net::canonical(s.address) == ip
+                && s.modules.contains(module)
+                && s.peer.eq_ignore_ascii_case(m17_base(&client.callsign))
+                && s.stations.iter().any(|c| c.eq_ignore_ascii_case(station))
+        }) {
+            return;
+        }
+        // An SSID the station sends is kept; a module letter or "/P" is not an APRS address.
+        let source = sender
+            .split([' ', '/', '.'])
+            .next()
+            .filter(|s| valid_address(s))
+            .unwrap_or(station);
+        let report = Report {
+            source: source.into(),
+            header: format!("{source}>APZOLU,M17*"),
+            payload: aprs_position(&position),
+            received: Instant::now(),
+        };
+        if self.out.try_send(report).is_ok() {
+            self.reported.insert(module, stream);
+        }
+    }
+}
+
+/// An uncompressed APRS position, with course and speed and altitude where known.
+fn aprs_position(p: &Position) -> String {
+    // Hundredths of a minute, rounded once so that 59.999 minutes carries into the degrees.
+    let parts = |degrees: f64| {
+        let t = (degrees.abs() * 6000.0).round() as u32;
+        (t / 6000, t % 6000 / 100, t % 100)
+    };
+    let (a, b, c) = parts(p.latitude);
+    let (d, e, f) = parts(p.longitude);
+    let ns = if p.latitude < 0.0 { 'S' } else { 'N' };
+    let ew = if p.longitude < 0.0 { 'W' } else { 'E' };
+    let symbol = match p.station {
+        Station::Fixed => '-',
+        Station::Mobile => '>',
+        Station::Handheld => '[',
+        Station::Other => '/',
+    };
+    let mut s = format!("!{a:02}{b:02}.{c:02}{ns}/{d:03}{e:02}.{f:02}{ew}{symbol}");
+    if let Some((bearing, kmh)) = p.velocity {
+        // APRS writes north as 360: 000 means the course is not known.
+        let course = if bearing == 0 { 360 } else { bearing };
+        let knots = (kmh / 1.852).round().min(999.0) as u32;
+        s.push_str(&format!("{course:03}/{knots:03}"));
+    }
+    if let Some(feet) = p.altitude_m.map(|m| (m / 0.3048).round()).filter(|f| *f >= 0.0) {
+        s.push_str(&format!("/A={:06}", feet as u32));
+    }
+    s
 }
 
 struct Connection {
@@ -214,11 +327,11 @@ async fn gate(cfg: Dprs, passcode: String, mut reports: mpsc::Receiver<Report>) 
         if now < retry_at || now.duration_since(report.received) >= MIN_INTERVAL {
             continue;
         }
-        let station = report.position.source().to_ascii_uppercase();
+        let station = report.source.to_ascii_uppercase();
         recent.retain(|_, sent| now.duration_since(sent.time) < DUPLICATE_TTL);
         if recent.get(&station).is_some_and(|sent| {
             now.duration_since(sent.time) < MIN_INTERVAL
-                || sent.payload == report.position.payload()
+                || sent.payload == report.payload
         }) || (recent.len() >= MAX_RECENT && !recent.contains_key(&station))
         {
             continue;
@@ -239,7 +352,7 @@ async fn gate(cfg: Dprs, passcode: String, mut reports: mpsc::Receiver<Report>) 
                 }
             };
         }
-        let line = report.position.gated_line(&cfg.login);
+        let line = format!("{},qAR,{}:{}\r\n", report.header, cfg.login, report.payload);
         if line.len() > 512 || Instant::now().duration_since(report.received) >= MIN_INTERVAL {
             continue;
         }
@@ -249,7 +362,7 @@ async fn gate(cfg: Dprs, passcode: String, mut reports: mpsc::Receiver<Report>) 
             station,
             Sent {
                 time: Instant::now(),
-                payload: report.position.payload().into(),
+                payload: report.payload,
             },
         );
         if !matches!(
@@ -272,5 +385,37 @@ pub(crate) async fn task(
     tokio::select! {
         _ = gate(cfg, passcode, reports) => {}
         _ = stop.wait_for(|stop| *stop) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aprs_text_of_an_m17_position() {
+        let p = Position {
+            station: Station::Mobile,
+            latitude: 35.75,
+            longitude: -78.64,
+            altitude_m: Some(100.0),
+            velocity: Some((0, 50.0)),
+        };
+        assert_eq!(aprs_position(&p), "!3545.00N/07838.40W>360/027/A=000328");
+        let p = Position {
+            station: Station::Fixed,
+            latitude: -1.999_999,
+            longitude: 179.999_999,
+            altitude_m: Some(-20.0),
+            velocity: None,
+        };
+        assert_eq!(aprs_position(&p), "!0200.00S/18000.00E-");
+    }
+
+    #[test]
+    fn m17_addresses_to_callsigns() {
+        for a in ["N0CALL", "N0CALL  H", "N0CALL-7", "N0CALL/P"] {
+            assert_eq!(m17_base(a), "N0CALL", "{a}");
+        }
     }
 }
