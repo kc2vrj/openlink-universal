@@ -31,6 +31,9 @@ def listener_rules(config):
         mode = system["mode"]
         if mode not in SERVER_MODES | {"openbridge"}:
             continue
+        # Port 0 takes any free port for calls out; nothing needs to reach it.
+        if (system.get("listen") or "").endswith(":0"):
+            continue
         host, port = endpoint(system.get("listen") or (ECHOLINK_LISTEN if mode == "echolink" else ""))
         # An EchoLink system also answers on the next port up (control), on the same address.
         ports = [port, port + 1] if mode == "echolink" else [port]
