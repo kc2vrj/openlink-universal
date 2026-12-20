@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Added opt-in D-STAR GPS-A forwarding to APRS-IS from selected direct RF gateways.
+- OpenBridge calls refused by the talkgroup, subscriber or slot rules have their own counter
+  (`olu_system_dropped_filtered_total`) and one log line per call with the reason and talkgroup.
+  They were counted as malformed.
+- The install script verifies the package checksum and can install a named release.
 
 ## 1.1.0-beta.1
 

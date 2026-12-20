@@ -26,7 +26,10 @@ pub struct SystemStatus {
     pub peers: Vec<PeerSummary>,
     pub rx_packets: u64,
     pub tx_packets: u64,
+    /// Packets that did not parse or authenticate.
     pub dropped_malformed: u64,
+    /// OpenBridge frames refused by the talkgroup, subscriber or slot rules.
+    pub dropped_filtered: u64,
     pub dropped_queue_full: u64,
     /// Frames for a receiver that had gone (stopping or failed).
     pub dropped_queue_closed: u64,

@@ -57,7 +57,7 @@ def record(a):
                 systems.setdefault(l.get("system", "?"), [0, 0])[0] = int(v)
             if n == "olu_system_peers":
                 systems.setdefault(l.get("system", "?"), [0, 0])[1] = int(v)
-        dropped = sum(total(ms, n) for n in ("olu_system_dropped_malformed_total", "olu_system_dropped_queue_full_total", "olu_system_dropped_queue_closed_total", "olu_system_dropped_late_total", "olu_system_dropped_denied_total", "olu_system_dropped_rate_limited_total"))
+        dropped = sum(total(ms, n) for n in ("olu_system_dropped_malformed_total", "olu_system_dropped_filtered_total", "olu_system_dropped_queue_full_total", "olu_system_dropped_queue_closed_total", "olu_system_dropped_late_total", "olu_system_dropped_denied_total", "olu_system_dropped_rate_limited_total"))
         row.update(
             uptime_s=int(total(ms, "olu_process_uptime_seconds")),
             rss_bytes=int(total(ms, "olu_process_resident_memory_bytes")),
