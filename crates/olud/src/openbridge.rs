@@ -18,12 +18,31 @@ pub struct Openbridge {
     /// Typed on the page; the API keeps it in a file and passes `passphrase_file` instead.
     #[serde(default)]
     pub passphrase: Option<String>,
+    /// Talkgroups accepted from the other side on each slot, as ACL text ("PERMIT:3100,91-93",
+    /// "DENY:9"). Empty: any. Left out: not changed.
+    #[serde(default)]
+    pub tg_ts1: Option<String>,
+    #[serde(default)]
+    pub tg_ts2: Option<String>,
     #[serde(skip)]
     pub passphrase_file: Option<String>,
 }
 
 fn target_ok(t: &str) -> bool {
     t.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && !h.contains(char::is_whitespace) && p.parse::<u16>().is_ok_and(|p| p > 0))
+}
+
+/// The ACL as it is written to the file; `None` when it lets everything through.
+fn talkgroups(text: &str) -> Result<Option<String>, String> {
+    let acl = olu_core::Acl::parse(text, olu_core::DMR_ID_MAX).map_err(|e| format!("talkgroups: {e}"))?;
+    if acl == olu_core::Acl::permit_all(olu_core::DMR_ID_MAX) {
+        return Ok(None);
+    }
+    match acl.to_string() {
+        s if s == "PERMIT:" => Err("list at least one talkgroup to accept".into()),
+        s if s == "DENY:" => Ok(None),
+        s => Ok(Some(s)),
+    }
 }
 
 /// Write OpenBridge `name` (creating it when `create`). Other settings are kept.
@@ -71,6 +90,23 @@ pub fn put(doc: &mut toml_edit::DocumentMut, name: &str, o: &Openbridge, create:
         t["both_slots"] = toml_edit::value(true);
     } else {
         t.remove("both_slots");
+    }
+    for (key, text) in [("tg_ts1", &o.tg_ts1), ("tg_ts2", &o.tg_ts2)] {
+        let Some(text) = text else { continue };
+        match talkgroups(text)? {
+            Some(acl) => {
+                let table = t.entry("acl").or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()));
+                table.as_table_like_mut().ok_or("acl is not a table")?.insert(key, toml_edit::value(acl));
+            }
+            None => {
+                if let Some(table) = t.get_mut("acl").and_then(|a| a.as_table_like_mut()) {
+                    table.remove(key);
+                    if table.is_empty() {
+                        t.remove("acl");
+                    }
+                }
+            }
+        }
     }
     if let Some(f) = &o.passphrase_file {
         t.remove("passphrase");

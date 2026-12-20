@@ -1340,6 +1340,9 @@ async fn obp_list(State(d): State<St>, h: HeaderMap) -> R {
                     "rx_packets": ss.map(|x| x.rx_packets),
                     "tx_packets": ss.map(|x| x.tx_packets),
                     "talkgroups": bridges_with(&c.cfg, &s.name),
+                    "tg_ts1": s.acl.as_ref().and_then(|a| a.tg_ts1.clone()).unwrap_or_default(),
+                    "tg_ts2": s.acl.as_ref().and_then(|a| a.tg_ts2.clone()).unwrap_or_default(),
+                    "refused": ss.map(|x| x.dropped_filtered),
                 }))
             }
             _ => None,
