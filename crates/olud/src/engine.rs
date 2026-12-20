@@ -354,10 +354,12 @@ pub(crate) async fn start(cfg: Config, status: Shared) -> Result<Engine> {
     let (idle, idle_rx) = mpsc::channel::<announce::IdleQuery>(8);
     let router = Router::new(dmr_specs(&cfg), cfg.bridge_specs(), Instant::now())?;
     tasks.spawn(crate::router_task(router, dmr_rx, idle_rx, dmr_ctl_rx, status.clone(), shutdown_rx.clone()));
+    // A station taken out of the sources leaves the map at once.
+    status.write().expect("status lock").positions.clear();
     let dprs = if let Some(dprs) = cfg.global.dprs.clone() {
         let passcode = crate::control::blocking_io(|| dprs.read_passcode())?;
         let (tx, rx) = mpsc::channel(32);
-        tasks.spawn(crate::dprs::task(dprs, passcode, rx, shutdown_rx.clone()));
+        tasks.spawn(crate::dprs::task(dprs, passcode, rx, status.clone(), shutdown_rx.clone()));
         Some(tx)
     } else {
         None
@@ -553,7 +555,11 @@ impl<'a> Ctx<'a> {
             self.insert_status(&s.name, mode, Some(local), "starting");
             let rx = r.ysf.join(&s.name);
             self.started(s, mode, Some(local));
-            return Ok((tokio::spawn(ysf::system_task(s.name.clone(), sock, machine, link_remote, rx, r.ysf.to.clone(), status.clone(), stop)), Fam::Ysf, Some(local)));
+            let dprs = match (&machine, &self.cfg.global.dprs, &r.dprs) {
+                (ysf::YsfMachine::Reflector(_), Some(cfg), Some(out)) => crate::dprs::YsfTap::new(cfg, &s.name, out.clone()),
+                _ => None,
+            };
+            return Ok((tokio::spawn(ysf::system_task(s.name.clone(), sock, machine, link_remote, rx, r.ysf.to.clone(), status.clone(), dprs, stop)), Fam::Ysf, Some(local)));
         }
         if s.mode.is_dstar() {
             let (machine, mode) = match &s.mode {
@@ -805,7 +811,14 @@ impl<'a> Ctx<'a> {
         self.started(s, mode, Some(local));
         // IPSC machines keep their own keepalive timers; ticking often ends quiet calls promptly.
         let tick = if ipsc { Duration::from_millis(500) } else { self.ping };
-        Ok((tokio::spawn(crate::system_task(s.name.clone(), sock, machine, link_remote, rx, r.dmr.clone(), status.clone(), tick, stop)), Fam::Dmr, Some(local)))
+        let dprs = match (&machine, &self.cfg.global.dprs, &r.dprs) {
+            (Machine::Master(_), Some(cfg), Some(out)) => {
+                let callsigns = status.read().expect("status lock").callsigns.clone();
+                crate::dprs::DmrTap::new(cfg, &s.name, callsigns, out.clone())
+            }
+            _ => None,
+        };
+        Ok((tokio::spawn(crate::system_task(s.name.clone(), sock, machine, link_remote, rx, r.dmr.clone(), status.clone(), tick, dprs, stop)), Fam::Dmr, Some(local)))
     }
 
     /// The EchoLink node: its two sockets (or those handed over by its predecessor), its directory

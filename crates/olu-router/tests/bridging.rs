@@ -353,3 +353,28 @@ fn new_stream_closes_the_call_it_replaces() {
     assert!(matches!(events.first(), Some(RouterEvent::CallEnd { stream_id: 20, duration_ms: 60, .. })));
     assert!(matches!(events.get(1), Some(RouterEvent::CallStart { stream_id: 21, .. })));
 }
+
+/// A group data call (a radio's position or text message) goes by its own talkgroup: the data
+/// talkgroup's bridge takes it, unchanged, and the voice talkgroup's does not.
+#[test]
+fn group_data_follows_its_own_talkgroup() {
+    let bridge = |name: &str, tg: u32| BridgeSpec {
+        name: name.into(),
+        rules: vec![rule("MASTER-1", 1, tg, true, TimerType::None, &[], &[]), rule("CLIENT-1", 1, tg, true, TimerType::None, &[], &[])],
+    };
+    let systems = || vec![sys("MASTER-1", SystemKind::Hbp, false), sys("CLIENT-1", SystemKind::Hbp, false)];
+    // Data header, then rate 1/2 and rate 3/4 blocks.
+    let data: Vec<Dmrd> = [0x26u8, 0x27, 0x28, 0x28]
+        .iter()
+        .enumerate()
+        .map(|(i, bits)| Dmrd { seq: i as u8, src: 3_120_101, dst: 5057, peer_id: 1, bits: *bits, stream_id: 77, payload: [0xA0 | i as u8; 33], ber: None, rssi: None })
+        .collect();
+    let mut both = Router::new(systems(), vec![bridge("VOICE", 3100), bridge("DATA", 5057)], Instant::now()).unwrap();
+    let out = run(&mut both, "MASTER-1", &data, Instant::now());
+    assert_eq!(out.len(), 4);
+    for (o, d) in out.iter().zip(&data) {
+        assert_eq!((o.system.as_str(), o.frame.dst, o.frame.bits, o.frame.payload), ("CLIENT-1", 5057, d.bits, d.payload));
+    }
+    let mut voice_only = Router::new(systems(), vec![bridge("VOICE", 3100)], Instant::now()).unwrap();
+    assert!(run(&mut voice_only, "MASTER-1", &data, Instant::now()).is_empty());
+}

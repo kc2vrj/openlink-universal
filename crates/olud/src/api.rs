@@ -106,6 +106,7 @@ pub const PATHS: &[&str] = &[
     "/api/v1/systems",
     "/api/v1/systems/{name}/enabled",
     "/api/v1/lastheard",
+    "/api/v1/positions",
     "/api/v1/calls/active",
     "/api/v1/bridges",
     "/api/v1/topology",
@@ -159,6 +160,7 @@ pub fn router(d: St, _tls: bool) -> Router {
         .route("/api/v1/ipsc", get(ipsc_list).post(ipsc_add))
         .route("/api/v1/ipsc/:name", put(ipsc_put).delete(ipsc_delete))
         .route("/api/v1/lastheard", get(last_heard))
+        .route("/api/v1/positions", get(positions))
         .route("/api/v1/calls/active", get(active_calls))
         .route("/api/v1/bridges", get(bridges))
         .route("/api/v1/topology", get(topology))
@@ -556,6 +558,18 @@ async fn last_heard(State(d): State<St>, h: HeaderMap) -> R {
         redact(&mut v);
     }
     Ok(Json(v))
+}
+
+/// Stations for the map. Never for guests, nor for everyone who can reach an API without users.
+async fn positions(State(d): State<St>, h: HeaderMap) -> R {
+    need(&d, &h, Role::Readonly, false)?;
+    if !d.auth.enabled() {
+        return Err(err(StatusCode::FORBIDDEN, "positions are shown to logged-in users only: set api.users_file and add a user"));
+    }
+    let now = crate::status::now_ms();
+    let s = d.status.read().expect("status lock");
+    let v: Vec<_> = s.positions.iter().filter(|p| now.saturating_sub(p.time_unix_ms) < crate::dprs::MAP_TTL_MS).collect();
+    Ok(Json(json!(v)))
 }
 
 async fn active_calls(State(d): State<St>, h: HeaderMap) -> R {

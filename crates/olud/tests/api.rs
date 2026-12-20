@@ -429,6 +429,16 @@ async fn public_dashboard_shows_no_addresses() {
     let r = http(api, "GET", "/api/v1/systems", &[("Authorization", &bearer(&viewer))], None).await;
     assert!(r.body["REF2"]["listen"].as_str().unwrap().starts_with("127.0.0.1:"), "{}", r.body);
 
+    // Stations on the map: for logged-in users, while fresh.
+    let seen = |callsign: &str, ago: u128| olud::status::Heard { callsign: callsign.into(), mode: "YSF", latitude: 35.75, longitude: -78.64, symbol: '[', time_unix_ms: olud::status::now_ms() - ago };
+    h.status.write().unwrap().positions = vec![seen("N0CALL", 1000), seen("N0OLD", 3_700_000)];
+    assert_eq!(http(api, "GET", "/api/v1/positions", &[], None).await.status, 401);
+    for p in ["/api/v1/systems", "/api/v1/lastheard", "/api/v1/public", "/api/v1/topology"] {
+        assert!(!http(api, "GET", p, &[], None).await.body.to_string().contains("35.75"), "{p}");
+    }
+    let r = http(api, "GET", "/api/v1/positions", &[("Authorization", &bearer(&viewer))], None).await;
+    assert_eq!((r.body.as_array().unwrap().len(), &r.body[0]["callsign"], &r.body[0]["latitude"]), (1, &json!("N0CALL"), &json!(35.75)), "{}", r.body);
+
     // Live updates for a guest: calls and system states, no logs, no addresses.
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{api}/api/v1/events")).await.unwrap();
     let hello: Value = match ws.next().await.unwrap().unwrap() {

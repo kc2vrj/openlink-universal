@@ -10,6 +10,9 @@ pub struct Dprs {
     pub server: String,
     pub login: String,
     pub passcode_file: String,
+    /// Also show the positions on the map of the Weather page, to logged-in users.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show_on_map: bool,
     #[serde(rename = "source")]
     pub sources: Vec<DprsSource>,
 }
@@ -18,6 +21,8 @@ pub struct Dprs {
 #[serde(deny_unknown_fields)]
 pub struct DprsSource {
     pub system: String,
+    /// The reflector modules it covers (D-STAR and M17; the other modes have none).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub modules: String,
     pub address: IpAddr,
     pub peer: String,
@@ -29,7 +34,11 @@ fn invalid(message: impl Into<String>) -> ConfigError {
 }
 
 impl Dprs {
-    pub(crate) fn validate(&self, systems: &[System]) -> Result<(), ConfigError> {
+    pub(crate) fn validate(
+        &self,
+        systems: &[System],
+        callsign_lookup: bool,
+    ) -> Result<(), ConfigError> {
         let valid_server = self.server.rsplit_once(':').is_some_and(|(host, port)| {
             let valid_host =
                 if let Some(ip) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
@@ -52,25 +61,40 @@ impl Dprs {
             return Err(invalid("configure at least one direct RF source"));
         }
         for source in &self.sources {
-            let allowed = systems
+            let mode = systems
                 .iter()
                 .find(|s| s.name == source.system)
-                .and_then(|s| match &s.mode {
-                    Mode::DstarReflector { modules, .. } | Mode::M17Reflector { modules, .. } => {
-                        Some(modules)
-                    }
-                    _ => None,
-                });
-            let Some(allowed) = allowed else {
-                return Err(invalid(format!(
-                    "{} is not a D-STAR or M17 reflector",
-                    source.system
-                )));
+                .map(|s| &s.mode);
+            let modules = match mode {
+                Some(Mode::DstarReflector { modules, .. } | Mode::M17Reflector { modules, .. }) => {
+                    modules.as_str()
+                }
+                Some(Mode::YsfReflector { .. }) => "",
+                Some(Mode::Master { .. }) if callsign_lookup => "",
+                Some(Mode::Master { .. }) => {
+                    return Err(invalid(format!(
+                        "{}: a DMR source needs global.callsign_lookup, for the callsigns of radio IDs",
+                        source.system
+                    )));
+                }
+                _ => {
+                    return Err(invalid(format!(
+                        "{} is not a D-STAR, M17 or YSF reflector or a DMR master",
+                        source.system
+                    )));
+                }
             };
-            if source.modules.is_empty() || !source.modules.chars().all(|m| allowed.contains(m)) {
+            if modules.is_empty() != source.modules.is_empty()
+                || !source.modules.chars().all(|m| modules.contains(m))
+            {
                 return Err(invalid(format!(
-                    "{}: select existing reflector modules",
-                    source.system
+                    "{}: {}",
+                    source.system,
+                    if modules.is_empty() {
+                        "this mode has no modules to select"
+                    } else {
+                        "select existing reflector modules"
+                    }
                 )));
             }
             let address = olu_core::net::canonical(source.address);

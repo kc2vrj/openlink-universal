@@ -110,10 +110,25 @@ impl Bus {
     }
 }
 
+/// Where a station last said it was.
+#[derive(Debug, Clone, Serialize)]
+pub struct Heard {
+    pub callsign: String,
+    pub mode: &'static str,
+    pub latitude: f64,
+    pub longitude: f64,
+    /// From the APRS symbol tables.
+    pub symbol: char,
+    pub time_unix_ms: u128,
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Status {
     pub systems: BTreeMap<String, SystemStatus>,
     pub last_heard: VecDeque<LastHeard>,
+    /// Stations for the map (global.dprs.show_on_map); only logged-in users see them.
+    #[serde(skip)]
+    pub positions: Vec<Heard>,
     pub bridges: serde_json::Value,
     /// Same-mode bridges by protocol ("m17", "ysf", "dstar", "nxdn", "p25", "analog").
     pub pass_bridges: BTreeMap<&'static str, serde_json::Value>,

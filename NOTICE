@@ -14,7 +14,7 @@ checked against, the following projects. Thanks to their authors.
   packets in crates/olu-dmr/src/ipsc/template.rs come from its over-the-air recording of
   Motorola equipment (template.bin).
 - MMDVMHost by Jonathan Naylor G4KLX (g4klx/MMDVMHost, GPL-2.0-or-later): reference for DMR
-  network packet layout; its encoder produced the LC test vectors in
+  network packet layout and for GPS Info link control; its encoder produced the LC test vectors in
   crates/olu-dmr/tests/fixtures/lc_reference_vectors.txt. The cross-mode DMR test compiles its DMR
   classes from a checkout outside the repository to check (and build) voice bursts, and the
   repeater tests run MMDVMHost, DMRGateway (g4klx/DMRGateway, GPL-2.0-or-later), YSFGateway,
@@ -30,7 +30,7 @@ checked against, the following projects. Thanks to their authors.
 - libm17 (M17-Project/libm17, GPL-2.0) and M17Gateway by Jonathan Naylor G4KLX (g4klx/M17Gateway,
   GPL-2.0-or-later): references for M17 addressing and the client side of the reflector exchange.
 - YSFClients by Jonathan Naylor G4KLX (g4klx/YSFClients, GPL-2.0-or-later): reference for YSF
-  network framing and FICH coding. Its FICH code produced the test vectors in
+  network framing, FICH coding and the position data of V/D voice calls. Its FICH code produced the test vectors in
   crates/olu-ysf/tests/fixtures/fich_reference_vectors.txt. Its YSFGateway and YSFParrot are
   interoperability test partners.
 - DStarGateway by Jonathan Naylor G4KLX (g4klx/DStarGateway, GPL-2.0-or-later): reference for the

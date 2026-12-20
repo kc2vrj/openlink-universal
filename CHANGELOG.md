@@ -3,7 +3,10 @@
 ## Unreleased
 
 - Added opt-in D-STAR GPS-A forwarding to APRS-IS from selected direct RF gateways.
-- The same gate sends M17 positions (GNSS data in the META field, specification version 2).
+- The same gate sends M17 positions (GNSS data in the META field, specification version 2), YSF
+  positions (V/D voice data channel) and DMR positions (GPS Info in embedded signalling).
+- `show_on_map` under `[global.dprs]` shows those stations on the Weather page's map to logged-in
+  users.
 - OpenBridge calls refused by the talkgroup, subscriber or slot rules have their own counter
   (`olu_system_dropped_filtered_total`) and one log line per call with the reason and talkgroup.
   They were counted as malformed.

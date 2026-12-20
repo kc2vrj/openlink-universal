@@ -246,6 +246,7 @@ async fn system_task(
     to_router: mpsc::Sender<RouterMsg>,
     status: Shared,
     ping: Duration,
+    mut dprs: Option<dprs::DmrTap>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut buf = vec![0u8; 2048];
@@ -255,9 +256,11 @@ async fn system_task(
     // The last OpenBridge call refused, so each is logged once.
     let mut refused_stream: Option<u32> = None;
     loop {
+        let mut ingress = None;
         let outputs: Vec<Output> = tokio::select! {
             r = sock.recv_from(&mut buf) => match r {
                 Ok((n, from)) => {
+                    ingress = Some(from);
                     let now = Instant::now();
                     let data = &buf[..n];
                     bump(&status, &name, |s| s.rx_packets += 1);
@@ -350,6 +353,9 @@ async fn system_task(
                     }
                 }
                 Output::Received(frame) => {
+                    if let (Some(tap), Some(from)) = (&mut dprs, ingress) {
+                        tap.receive(&machine, from, &frame);
+                    }
                     if to_router.try_send(RouterMsg { system: name.clone(), frame, bridge: None }).is_err() {
                         bump(&status, &name, |s| s.dropped_queue_full += 1);
                     }

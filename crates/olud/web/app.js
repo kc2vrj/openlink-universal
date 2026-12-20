@@ -1539,7 +1539,7 @@ function radarMap() {
     h('div', { class: 'map-zoom' }, h('button', { type: 'button', title: 'Zoom in', onclick: () => zoom(1) }, '+'), h('button', { type: 'button', title: 'Zoom out', onclick: () => zoom(-1) }, '−')),
     h('div', { class: 'map-credit' }, '© ', h('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener' }, 'OpenStreetMap'), ' · Radar: NOAA/NWS'));
   const status = h('span', { class: 'muted small' });
-  let c = merc(-96, 38), z = 4, areas = [], timer = null, seq = 0;
+  let c = merc(-96, 38), z = 4, areas = [], stations = [], timer = null, seq = 0;
   const size = () => 256 * 2 ** z;
   const origin = () => [c[0] * size() - view.clientWidth / 2, c[1] * size() - view.clientHeight / 2];
   function draw() {
@@ -1558,7 +1558,9 @@ function radarMap() {
     for (const t of [...tiles.children]) if (!want.has(t.dataset.key)) t.remove();
     for (const r of radar.children) place(r, ox, oy);
     shapes.setAttribute('viewBox', `0 0 ${W} ${H}`);
-    replace(shapes, areas.map((a) => a.rings.map((ring) => sv('path', { class: a.alert ? 'hit' : '', d: 'M' + ring.map(([x, y]) => `${(x * size() - ox).toFixed(1)} ${(y * size() - oy).toFixed(1)}`).join('L') + 'Z' }))));
+    const at = ([x, y]) => [(x * size() - ox).toFixed(1), (y * size() - oy).toFixed(1)];
+    replace(shapes, areas.map((a) => a.rings.map((ring) => sv('path', { class: a.alert ? 'hit' : '', d: 'M' + ring.map(([x, y]) => `${(x * size() - ox).toFixed(1)} ${(y * size() - oy).toFixed(1)}`).join('L') + 'Z' }))),
+      stations.map((p) => { const [x, y] = at(p.at); return sv('g', { class: 'station' }, sv('circle', { cx: x, cy: y, r: 6 }), sv('text', { x: Number(x) + 10, y: Number(y) + 4 }, p.callsign)); }));
   }
   /// A radar picture stays where it belongs while the map moves under it.
   function place(img, ox, oy) {
@@ -1601,7 +1603,7 @@ function radarMap() {
   const resized = new ResizeObserver(() => { draw(); settle(); });
   resized.observe(view);
   const every = setInterval(loadRadar, 300000);
-  return { view, status, fit, setAreas(a) { areas = a; draw(); }, leave() { resized.disconnect(); clearInterval(every); clearTimeout(timer); } };
+  return { view, status, fit, setAreas(a) { areas = a; draw(); }, setStations(a) { stations = a; draw(); }, leave() { resized.disconnect(); clearInterval(every); clearTimeout(timer); } };
 }
 
 function pageWeather(main) {
@@ -1610,17 +1612,34 @@ function pageWeather(main) {
   mapBox.hidden = true;
   add(main, box, mapBox);
   const map = radarMap();
-  const jump = h('div', { class: 'row' });
-  add(mapBox, h('h2', {}, 'Radar', map.status), jump, map.view,
+  const jump = h('div', { class: 'row' }), heard = h('div', { class: 'row' });
+  add(mapBox, h('h2', {}, 'Radar', map.status), jump, heard, map.view,
     h('div', { class: 'row small muted map-key' }, 'Lighter rain', h('span', { class: 'rain' }), 'Heavier rain'));
   // Areas on the map: outlines are fetched once, colours follow the alerts.
-  let mapKey = '', shown = '', again = null;
+  let mapKey = '', shown = '', again = null, watched = 0, stations = [];
+  const showMap = () => { mapBox.hidden = !watched && !stations.length; };
+  // Stations that sent a position (D-PRS sources with show_on_map): logged-in users only.
+  async function updateStations() {
+    if (guest() || !S.me.auth) return;
+    let list;
+    try { list = await get('/positions'); } catch (_) { return; }
+    const first = !stations.length && !watched;
+    stations = list.map((p) => ({ ...p, at: merc(p.longitude, p.latitude) })).sort((a, b) => b.time_unix_ms - a.time_unix_ms);
+    showMap();
+    map.setStations(stations);
+    replace(heard, stations.length ? h('span', { class: 'muted small' }, 'Stations:') : null,
+      stations.map((p) => h('button', { type: 'button', class: 'chip', title: 'Show on the map', onclick: () => { shown = ''; map.fit([[p.at]]); } }, `${p.callsign} · ${p.mode} · ${clock(p.time_unix_ms)}`)));
+    if (first && stations.length) map.fit([stations.map((p) => p.at)]);
+  }
+  updateStations();
+  const stationTimer = setInterval(updateStations, 30000);
   async function updateMap() {
     const areas = wxNames().flatMap((n) => (S.systems[n] && Array.isArray(S.systems[n].clients) ? S.systems[n].clients : [])).filter((a) => Array.isArray(a.zones) && a.zones.length);
     const key = JSON.stringify(areas.map((a) => [a.area, a.zones, !!(a.alerts || []).length]));
     if (key === mapKey) return;
     mapKey = key;
-    mapBox.hidden = !areas.length;
+    watched = areas.length;
+    showMap();
     const got = await Promise.all(areas.map(async (a) => {
       const county = a.zones.filter((zone) => zone[2] === 'C');
       const outline = async (zones) => (await Promise.all(zones.map(zoneShape))).filter(Boolean).flat();
@@ -1812,7 +1831,7 @@ function pageWeather(main) {
   }
   loadTopology().then(update).catch(fail);
   update();
-  return { update: () => { if (!Object.keys(editing).length) update(); }, leave() { clearTimeout(again); map.leave(); } };
+  return { update: () => { if (!Object.keys(editing).length) update(); }, leave() { clearTimeout(again); clearInterval(stationTimer); map.leave(); } };
 }
 
 // ----- routing -----

@@ -257,6 +257,11 @@ pub fn dch(f: &DataFrame) -> Option<Vec<u8>> {
     DCH.read(&f.radio[PAYLOAD..])
 }
 
+/// Puts `data` in the DCH field of a V/D mode 2 frame.
+pub fn set_dch(f: &mut DataFrame, data: &[u8; 10]) {
+    DCH.write(&mut f.radio[PAYLOAD..], data);
+}
+
 /// The CSD1 field (destination, source) of a header or terminator, if its CRC matches.
 pub fn csd1(f: &DataFrame) -> Option<Vec<u8>> {
     CSD1.read(&f.radio[PAYLOAD..])

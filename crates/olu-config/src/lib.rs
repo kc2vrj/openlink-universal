@@ -1336,7 +1336,7 @@ impl Config {
             }
         }
         if let Some(dprs) = &self.global.dprs {
-            dprs.validate(&self.systems)?;
+            dprs.validate(&self.systems, self.global.callsign_lookup)?;
         }
         if self.global.callsign_lookup && self.global.data_dir.is_none() {
             return bad("global.callsign_lookup needs global.data_dir (where the user list is kept)".into());
