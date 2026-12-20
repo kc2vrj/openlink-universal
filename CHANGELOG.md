@@ -8,6 +8,8 @@
 - `stations = ["*"]` in a D-PRS source reports every station; `address` and `peer` are optional.
 - `show_on_map` under `[global.dprs]` shows those stations on the Weather page's map to logged-in
   users. It works without an APRS-IS login too; nothing is then sent.
+- D-PRS reads NXDN positions (Icom and Kenwood data calls) from gateways linked to an NXDN
+  reflector, with callsigns from RadioID.net's NXDN ID list.
 - OpenBridge calls refused by the talkgroup, subscriber or slot rules have their own counter
   (`olu_system_dropped_filtered_total`) and one log line per call with the reason and talkgroup.
   They were counted as malformed.

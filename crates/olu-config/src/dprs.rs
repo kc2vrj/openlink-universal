@@ -121,7 +121,13 @@ impl Dprs {
                     modules.as_str()
                 }
                 Some(Mode::YsfReflector { .. }) => "",
-                Some(Mode::Master { .. }) if callsign_lookup => "",
+                Some(Mode::Master { .. } | Mode::NxdnReflector { .. }) if callsign_lookup => "",
+                Some(Mode::NxdnReflector { .. }) => {
+                    return Err(invalid(format!(
+                        "{}: an NXDN source needs global.callsign_lookup, for the callsigns of NXDN IDs",
+                        source.system
+                    )));
+                }
                 Some(Mode::Master { .. }) => {
                     return Err(invalid(format!(
                         "{}: a DMR source needs global.callsign_lookup, for the callsigns of radio IDs",
@@ -130,7 +136,7 @@ impl Dprs {
                 }
                 _ => {
                     return Err(invalid(format!(
-                        "{} is not a D-STAR, M17 or YSF reflector or a DMR master",
+                        "{} is not a D-STAR, M17, YSF or NXDN reflector or a DMR master",
                         source.system
                     )));
                 }

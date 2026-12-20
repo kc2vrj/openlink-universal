@@ -612,7 +612,14 @@ impl<'a> Ctx<'a> {
             self.insert_status(&s.name, mode, Some(local), "starting");
             let rx = r.nxdn.join(&s.name);
             self.started(s, mode, Some(local));
-            return Ok((tokio::spawn(nxdn::system_task(s.name.clone(), sock, machine, link_remote, rx, r.nxdn.to.clone(), status.clone(), stop)), Fam::Nxdn, Some(local)));
+            let dprs = match (&machine, &self.cfg.global.dprs, &r.dprs) {
+                (nxdn::NxdnMachine::Reflector(_), Some(cfg), Some(out)) => {
+                    let ids = status.read().expect("status lock").nxdn_callsigns.clone();
+                    crate::dprs::NxdnTap::new(cfg, &s.name, ids, out.clone())
+                }
+                _ => None,
+            };
+            return Ok((tokio::spawn(nxdn::system_task(s.name.clone(), sock, machine, link_remote, rx, r.nxdn.to.clone(), status.clone(), dprs, stop)), Fam::Nxdn, Some(local)));
         }
         if s.mode.is_p25() {
             let (machine, mode) = match &s.mode {

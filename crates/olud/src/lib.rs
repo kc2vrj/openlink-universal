@@ -145,6 +145,11 @@ async fn start_with(cfg: Config, text: String, path: Option<std::path::PathBuf>)
             if cfg.global.callsign_lookup {
                 let d = status.read().expect("status lock").callsigns.clone();
                 callsigns::start(dir.clone(), cfg.global.callsign_url.clone(), d);
+                let nxdn_source = cfg.global.dprs.iter().flat_map(|d| &d.sources).any(|src| cfg.systems.iter().any(|s| s.name == src.system && s.mode.is_nxdn()));
+                if nxdn_source {
+                    let d = status.read().expect("status lock").nxdn_callsigns.clone();
+                    callsigns::start_list(dir.clone(), callsigns::NXDN_FILE, callsigns::NXDN_URL.into(), d, "NXDN ID list");
+                }
             }
         }
     }

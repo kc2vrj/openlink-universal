@@ -1,6 +1,6 @@
 # D-PRS with OpenLink Universal
 
-OpenLink can send positions from a directly connected D-STAR, M17, YSF or DMR RF
+OpenLink can send positions from a directly connected D-STAR, M17, YSF, DMR or NXDN RF
 gateway to APRS-IS, and show them on the map of its Weather page.
 
 - D-STAR: stations select GPS-A (also called D-PRS or DV-A) in their radio. This gate accepts
@@ -17,12 +17,18 @@ gateway to APRS-IS, and show them on the map of its Weather page.
   short calls may carry none. Positions off by more than 2 km are not used. Positions sent as data calls (LRRP and
   other makers' formats) are not read. They follow ordinary DMR rules, so give their talkgroup its
   own bridge to pass them on.
+- NXDN: radios that send their position as a short data call (Icom's NMEA `$GxRMC` layout and
+  Kenwood's binary layouts), from gateways linked to an NXDN reflector. The layouts follow other
+  gateways' code; no real radio has been tried here. NXDN IDs are not DMR IDs: with an NXDN
+  source, `global.callsign_lookup` also downloads RadioID.net's NXDN ID list (about 1 MB, daily)
+  into `global.data_dir`, and a sender whose ID is not on it is not shown. P25 positions are not
+  read: the P25 reflector link carries voice only.
 
 Same-mode bridges still carry the original data.
 
 ## Configure a source
 
-Set up a D-STAR, M17 or YSF reflector or a DMR master in OpenLink, then add a block like this to the configuration.
+Set up a D-STAR, M17, YSF or NXDN reflector or a DMR master in OpenLink, then add a block like this to the configuration.
 Use your own APRS-IS login and passcode, and make the passcode file readable by the daemon.
 The file should contain the passcode on one line.
 
