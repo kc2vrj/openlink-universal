@@ -50,6 +50,11 @@ callsigns, and a radio ID missing from the user list is not reported.
   For D-STAR, OpenLink checks that the GPS-A sender matches the MY callsign. An M17 station
   appears on APRS under the callsign it transmits, with its SSID if it sends one. Add source tables
   for additional gateways or modules.
+- To report every station that sends a position, use `stations = ["*"]`. `address` and `peer` can
+  be left out to take any gateway linked to the system. Radios still set to N0CALL are skipped.
+  Tell your users, since their positions become public. Anyone can link to an open reflector, so a
+  position there, and the callsign with it, may be made up; a DMR master at least needs its
+  passphrase.
 - A source should carry directly heard RF and have only one APRS-IS gate. Leave remote
   reflector links and gateways that already publish the same traffic out of the source list.
 - APRS-IS publication makes the positions available to other APRS-IS users. OpenLink does
@@ -60,8 +65,11 @@ callsigns, and a radio ID missing from the user list is not reported.
 With `show_on_map = true` under `[global.dprs]`, the Weather page's map also shows the listed
 stations, each where it last reported, for an hour. Only logged-in users see them
 (`GET /api/v1/positions`); without `api.users_file` nobody does. Positions are kept in memory
-and cleared when the D-PRS settings change. The map shows only positions the
-gate accepts for APRS-IS, and still shows them while APRS-IS cannot be reached.
+and cleared when the D-PRS settings change. The map shows only positions from
+the configured sources, and still shows them while APRS-IS cannot be reached.
+
+To use the map without APRS-IS, leave out `server`, `login` and `passcode_file`. No account is
+needed and nothing is sent anywhere.
 
 ## Applying it
 

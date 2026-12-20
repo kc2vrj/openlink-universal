@@ -357,7 +357,7 @@ pub(crate) async fn start(cfg: Config, status: Shared) -> Result<Engine> {
     // A station taken out of the sources leaves the map at once.
     status.write().expect("status lock").positions.clear();
     let dprs = if let Some(dprs) = cfg.global.dprs.clone() {
-        let passcode = crate::control::blocking_io(|| dprs.read_passcode())?;
+        let passcode = if dprs.sends() { crate::control::blocking_io(|| dprs.read_passcode())? } else { String::new() };
         let (tx, rx) = mpsc::channel(32);
         tasks.spawn(crate::dprs::task(dprs, passcode, rx, status.clone(), shutdown_rx.clone()));
         Some(tx)

@@ -7,8 +7,12 @@ use std::net::IpAddr;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dprs {
+    /// The APRS-IS server and login. Leave all three out to only show positions on the map.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub server: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub login: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub passcode_file: String,
     /// Also show the positions on the map of the Weather page, to logged-in users.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -24,9 +28,46 @@ pub struct DprsSource {
     /// The reflector modules it covers (D-STAR and M17; the other modes have none).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub modules: String,
-    pub address: IpAddr,
+    /// The gateway's IP address; left out, any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<IpAddr>,
+    /// The callsign the gateway links with; left out or "*", any.
+    #[serde(default = "any")]
     pub peer: String,
+    /// Callsigns, or "*" for every station.
     pub stations: Vec<String>,
+}
+
+fn any() -> String {
+    "*".into()
+}
+
+impl DprsSource {
+    pub fn takes_address(&self, ip: IpAddr) -> bool {
+        self.address
+            .is_none_or(|a| olu_core::net::canonical(a) == olu_core::net::canonical(ip))
+    }
+
+    /// `peer`: the gateway's callsign without suffix.
+    pub fn takes_peer(&self, peer: &str) -> bool {
+        self.peer == "*" || self.peer.eq_ignore_ascii_case(peer)
+    }
+
+    /// `station`: a callsign without suffix. "*" takes only what looks like one, and not the
+    /// placeholder of a radio nobody has set up.
+    pub fn takes_station(&self, station: &str) -> bool {
+        self.stations.iter().any(|s| {
+            if s == "*" {
+                (3..=8).contains(&station.len())
+                    && station.bytes().all(|b| b.is_ascii_alphanumeric())
+                    && station.bytes().any(|b| b.is_ascii_digit())
+                    && station.bytes().any(|b| b.is_ascii_alphabetic())
+                    && !station.eq_ignore_ascii_case("N0CALL")
+            } else {
+                s.eq_ignore_ascii_case(station)
+            }
+        })
+    }
 }
 
 fn invalid(message: impl Into<String>) -> ConfigError {
@@ -34,6 +75,11 @@ fn invalid(message: impl Into<String>) -> ConfigError {
 }
 
 impl Dprs {
+    /// Whether positions go to APRS-IS, rather than only to the map.
+    pub fn sends(&self) -> bool {
+        !(self.server.is_empty() && self.login.is_empty() && self.passcode_file.is_empty())
+    }
+
     pub(crate) fn validate(
         &self,
         systems: &[System],
@@ -51,10 +97,15 @@ impl Dprs {
                 };
             valid_host && port.parse::<u16>().is_ok_and(|p| p != 0)
         });
-        if !valid_server {
+        if !self.sends() && !self.show_on_map {
+            return Err(invalid(
+                "set server, login and passcode_file to send positions to APRS-IS, or show_on_map",
+            ));
+        }
+        if self.sends() && !valid_server {
             return Err(invalid("server must be host:port"));
         }
-        if !valid_address(&self.login) || self.passcode_file.is_empty() {
+        if self.sends() && (!valid_address(&self.login) || self.passcode_file.is_empty()) {
             return Err(invalid("set a valid APRS-IS login and passcode_file"));
         }
         if self.sources.is_empty() {
@@ -97,10 +148,14 @@ impl Dprs {
                     }
                 )));
             }
-            let address = olu_core::net::canonical(source.address);
-            if address.is_unspecified()
-                || address.is_multicast()
-                || matches!(address, IpAddr::V4(ip) if ip.is_broadcast())
+            if source
+                .address
+                .map(olu_core::net::canonical)
+                .is_some_and(|address| {
+                    address.is_unspecified()
+                        || address.is_multicast()
+                        || matches!(address, IpAddr::V4(ip) if ip.is_broadcast())
+                })
             {
                 return Err(invalid(format!(
                     "{}: address must be a direct RF gateway IP",
@@ -108,7 +163,7 @@ impl Dprs {
                 )));
             }
             let callsign = |v: &str| {
-                (3..=8).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_alphanumeric())
+                v == "*" || (3..=8).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_alphanumeric())
             };
             if !callsign(&source.peer)
                 || source.stations.is_empty()

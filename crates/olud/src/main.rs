@@ -496,7 +496,7 @@ async fn main() -> Result<()> {
 }
 
 fn check_config(cfg: &olu_config::Config, config: &Path) -> Result<()> {
-    if let Some(dprs) = &cfg.global.dprs {
+    if let Some(dprs) = cfg.global.dprs.as_ref().filter(|d| d.sends()) {
         dprs.read_passcode()?;
     }
     for s in cfg.systems.iter().filter(|s| s.enabled && s.mode.is_dmr() && !s.mode.is_builtin()) {

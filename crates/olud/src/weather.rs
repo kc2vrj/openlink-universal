@@ -237,9 +237,10 @@ pub async fn speak(cmd: &[String], raw_rate: u32, text: &str) -> anyhow::Result<
     let text = format!("{text}\n");
     let run = async {
         let write = async {
-            stdin.write_all(text.as_bytes()).await?;
+            let r = stdin.write_all(text.as_bytes()).await;
             drop(stdin);
-            Ok::<_, std::io::Error>(())
+            // A command may finish without reading all of it; its exit status and audio decide.
+            r.or_else(|e| if e.kind() == std::io::ErrorKind::BrokenPipe { Ok(()) } else { Err(e) })
         };
         let mut out = vec![];
         let mut limited = (&mut stdout).take(TTS_MAX_BYTES + 1);
@@ -1173,6 +1174,15 @@ mod tts_limit_tests {
         let (m, _results) = maker(pages);
         assert!(!make(&m, &job(false), &wx_area(), fake()).await.unwrap().is_empty());
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn command_that_does_not_read_the_text() {
+        // More text than a pipe holds, so the write fails for certain.
+        let cmd = ["sh", "-c", "exec <&-; head -c 44100 /dev/zero | tr '\\0' a"].map(String::from);
+        assert!(!speak(&cmd, 22050, &"word ".repeat(40_000)).await.unwrap().is_empty());
+        let cmd = ["sh", "-c", "exec <&-; exit 3"].map(String::from);
+        assert!(speak(&cmd, 22050, &"word ".repeat(40_000)).await.is_err());
     }
 
     #[tokio::test]

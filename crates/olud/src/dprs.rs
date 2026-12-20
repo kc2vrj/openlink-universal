@@ -102,14 +102,12 @@ impl Tap {
                 let Some(link) = reflector.linked_station(from) else {
                     return;
                 };
-                let ip = olu_core::net::canonical(from.ip());
                 let peer = olu_dstar::header::Call::new(&link.callsign);
                 if !self.sources.iter().any(|s| {
-                    olu_core::net::canonical(s.address) == ip
+                    s.takes_address(from.ip())
                         && s.modules.contains(char::from(module))
-                        && (s.peer.eq_ignore_ascii_case(&peer.text())
-                            || s.peer.eq_ignore_ascii_case(&peer.base()))
-                        && s.stations.iter().any(|c| c.eq_ignore_ascii_case(&station))
+                        && (s.takes_peer(&peer.text()) || s.takes_peer(&peer.base()))
+                        && s.takes_station(&station)
                 }) {
                     return;
                 }
@@ -224,9 +222,7 @@ fn report(source: &str, mode: &'static str, fix: &Fix) -> Report {
 
 /// Whether a source lists this gateway (by address and callsign) and station.
 fn listed(s: &DprsSource, from: SocketAddr, peer: &str, station: &str) -> bool {
-    olu_core::net::canonical(s.address) == olu_core::net::canonical(from.ip())
-        && s.peer.eq_ignore_ascii_case(base(peer))
-        && s.stations.iter().any(|c| c.eq_ignore_ascii_case(station))
+    s.takes_address(from.ip()) && s.takes_peer(base(peer)) && s.takes_station(station)
 }
 
 /// A callsign without its module letter, SSID or other suffix.
@@ -390,11 +386,10 @@ impl DmrTap {
         let Machine::Master(master) = machine else {
             return;
         };
-        let ip = olu_core::net::canonical(from.ip());
         if !self
             .sources
             .iter()
-            .any(|s| olu_core::net::canonical(s.address) == ip)
+            .any(|s| s.takes_address(from.ip()))
         {
             return;
         }
@@ -595,6 +590,9 @@ async fn gate(
         // The map does not wait for APRS-IS.
         if cfg.show_on_map {
             show(&status, &report);
+        }
+        if !cfg.sends() {
+            continue;
         }
         let now = Instant::now();
         if now < retry_at || now.duration_since(report.received) >= MIN_INTERVAL {

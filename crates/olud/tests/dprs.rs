@@ -496,3 +496,53 @@ async fn gates_dmr_positions_by_radio_id() {
     h.stop().await;
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// `stations = ["*"]` without a gateway: whoever sends a position, but no placeholder callsigns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn open_source_takes_every_station() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let text = config(server.local_addr().unwrap(), "open").to_toml();
+    let open = text
+        .replace("address = \"127.0.0.1\"\n", "")
+        .replace("peer = \"N0RPT\"\n", "")
+        .replace("stations = [\"N0CALL\"]", "stations = [\"*\"]");
+    assert_ne!(open, text);
+    let cfg = olu_config::Config::from_toml(&open).unwrap();
+    let passfile = cfg.global.dprs.as_ref().unwrap().passcode_file.clone();
+    let h = olud::start(cfg).await.unwrap();
+    std::fs::remove_file(passfile).unwrap();
+    let any = linked(h.addrs["RF-1"], "N0LINK", b'A').await;
+    send_position(&any, 1, "N0CALL", POSITION).await;
+    assert!(timeout(Duration::from_millis(250), server.accept()).await.is_err());
+    for (id, call) in [(2, "W1ABC"), (3, "KC2XYZ")] {
+        let body = format!("{call}>API51,DSTAR*:!3545.00N/13536.00E>TEST\r");
+        let line = format!("$$CRC{:04X},{body}", u16::from_le_bytes(olu_dstar::header::crc(body.as_bytes())));
+        send_position(&any, id, call, line.as_bytes()).await;
+    }
+    let mut gated = login(&server, "# logresp N0CALL-10 verified, server MOCK\r\n").await;
+    for call in ["W1ABC", "KC2XYZ"] {
+        let mut line = String::new();
+        timeout(Duration::from_secs(3), gated.read_line(&mut line)).await.unwrap().unwrap();
+        assert_eq!(line, format!("{call}>API51,DSTAR*,qAR,N0CALL-10:!3545.00N/13536.00E>TEST\r\n"));
+    }
+    h.stop().await;
+}
+
+/// The map alone: no APRS-IS login, no connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn map_without_aprs_is() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let full = config(server.local_addr().unwrap(), "map");
+    std::fs::remove_file(&full.global.dprs.as_ref().unwrap().passcode_file).unwrap();
+    let text: String = full.to_toml().lines().filter(|l| !["server =", "login =", "passcode_file ="].iter().any(|k| l.starts_with(k))).map(|l| format!("{l}\n")).collect();
+    assert!(olu_config::Config::from_toml(&text).is_err(), "neither APRS-IS nor the map");
+    let text = text.replace("[global.dprs]\n", "[global.dprs]\nshow_on_map = true\n");
+    let half = text.replace("show_on_map = true\n", "show_on_map = true\nlogin = \"N0CALL-10\"\n");
+    assert!(olu_config::Config::from_toml(&half).is_err(), "an incomplete APRS-IS login");
+    let h = olud::start(olu_config::Config::from_toml(&text).unwrap()).await.unwrap();
+    let rf = linked(h.addrs["RF-1"], "N0RPT", b'A').await;
+    send_position(&rf, 1, "N0CALL", POSITION).await;
+    assert!(timeout(Duration::from_millis(250), server.accept()).await.is_err());
+    assert_eq!(h.status.read().unwrap().positions.len(), 1);
+    h.stop().await;
+}
