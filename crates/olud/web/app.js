@@ -1111,6 +1111,23 @@ function pageEcholink(main) {
 // ----- OpenBridge -----
 // DMR OpenBridge connections to other networks or servers (HBlink, FreeDMR, Brandmeister):
 // the far end, the network ID, the passphrase. Talkgroups are joined on the Talkgroups page.
+/// "PERMIT:3100,91" as ['PERMIT', '3100, 91']; an empty first part is any talkgroup.
+function aclParts(text) {
+  const m = /^\s*(PERMIT|DENY)\s*:(.*)$/i.exec(text || '');
+  const list = m ? m[2].split(',').map((x) => x.trim()).filter(Boolean) : [];
+  if (!m || (m[1].toUpperCase() === 'PERMIT' && list.some((x) => /^all$/i.test(x)))) return ['', ''];
+  return [m[1].toUpperCase(), list.join(', ')];
+}
+const aclLabel = (text) => { const [k, list] = aclParts(text); return !k ? 'any' : (k === 'DENY' ? 'all except ' : '') + (list || 'none'); };
+/// Which talkgroups a link accepts: any, only those listed, or all but those listed.
+function aclField(text) {
+  const [k, list] = aclParts(text);
+  const tgs = h('input', { value: list, size: 44, placeholder: 'e.g. 3134, 3137, 31370-31378' });
+  const show = () => tgs.classList.toggle('hidden', !kind.value);
+  const kind = h('select', { onchange: show }, [['', 'any talkgroup'], ['PERMIT', 'only these'], ['DENY', 'all except these']].map(([v, t]) => h('option', { value: v, selected: v === k ? 'selected' : null }, t)));
+  show();
+  return { kind, tgs, text: () => (kind.value ? `${kind.value}:${tgs.value.split(/[\s,]+/).filter(Boolean).join(',')}` : '') };
+}
 function pageOpenbridge(main) {
   const box = h('div');
   const form = h('div');
@@ -1132,6 +1149,7 @@ function pageOpenbridge(main) {
       h('div', { class: 'small' }, h('span', { class: 'muted' }, 'Listening on '), h('span', { class: 'mono' }, o.listen), o.both_slots ? h('span', { class: 'chip' }, 'both slots') : null, o.passphrase_set ? null : h('span', { class: 'chip down' }, 'no passphrase')),
       h('div', { class: 'small' }, h('span', { class: 'muted' }, 'Packets: '), `received ${num(o.rx_packets || 0)}, sent ${num(o.tx_packets || 0)}`),
       h('div', { class: 'small' }, h('span', { class: 'muted' }, 'Talkgroups: '), o.talkgroups.length ? o.talkgroups.join(', ') : h('span', { class: 'muted' }, 'none yet (add it to talkgroups on the Talkgroups page)')),
+      h('div', { class: 'small' }, h('span', { class: 'muted' }, 'Accepts: '), !o.both_slots || o.tg_ts1 === o.tg_ts2 ? aclLabel(o.tg_ts1) : `TS1 ${aclLabel(o.tg_ts1)}; TS2 ${aclLabel(o.tg_ts2)}`, o.refused ? h('span', { class: 'muted' }, ` (${num(o.refused)} packets refused)`) : null),
       h('div', { class: 'row' }, h('span', { class: 'spacer' }),
         can('operator') ? h('button', { class: 'small' + (o.enabled ? ' danger' : ''), onclick: () => act(() => api('PUT', `/api/v1/systems/${encodeURIComponent(o.name)}/enabled`, { enabled: !o.enabled }), `${o.name}: ${o.enabled ? 'stopped' : 'started'}`) }, o.enabled ? 'Stop' : 'Start') : null,
         can('admin') ? h('button', { class: 'small', onclick: () => edit(o) }, 'Edit') : null,
@@ -1149,9 +1167,13 @@ function pageOpenbridge(main) {
     const nid = h('input', { type: 'number', min: 1, value: o ? o.network_id : '', size: 12, placeholder: 'e.g. 123456740' });
     const port = h('input', { type: 'number', min: 1, max: 65535, value: o ? o.port : 62040, size: 7 });
     const pw = h('input', { type: 'password', autocomplete: 'new-password', size: 24, placeholder: o && o.passphrase_set ? 'set (leave empty to keep it)' : 'agreed with the other side' });
-    const both = h('input', { type: 'checkbox', checked: o && o.both_slots ? 'checked' : null });
+    const both = h('input', { type: 'checkbox', checked: o && o.both_slots ? 'checked' : null, onchange: () => slots() });
+    const ts1 = aclField(o && o.tg_ts1), ts2 = aclField(o && o.tg_ts2);
+    const slot1 = h('span', {}), slot2 = h('div', { class: 'row' }, h('label', { class: 'inline' }, 'Accept on TS2 ', ts2.kind), ts2.tgs);
+    const slots = () => { replace(slot1, both.checked ? 'Accept on TS1 ' : 'Accept from the other side '); slot2.classList.toggle('hidden', !both.checked); };
+    slots();
     async function save() {
-      const body = { port: Number(port.value), target: `${host.value.trim()}:${tport.value}`, network_id: Number(nid.value), both_slots: both.checked, passphrase: pw.value || null };
+      const body = { tg_ts1: ts1.text(), tg_ts2: both.checked ? ts2.text() : null, port: Number(port.value), target: `${host.value.trim()}:${tport.value}`, network_id: Number(nid.value), both_slots: both.checked, passphrase: pw.value || null };
       const newName = name.value.trim();
       replace(msg, h('p', { class: 'muted' }, 'Saving…'));
       if (o && newName !== o.name) {
@@ -1168,6 +1190,9 @@ function pageOpenbridge(main) {
       h('div', { class: 'row' }, h('label', { class: 'inline' }, 'Other side ', host), h('label', { class: 'inline' }, 'port ', tport)),
       h('div', { class: 'row' }, h('label', { class: 'inline' }, 'Network ID ', nid), h('label', { class: 'inline' }, 'Passphrase ', pw)),
       h('div', { class: 'row' }, h('label', { class: 'inline' }, both, ' Carry both timeslots (most OpenBridge links carry TS1 only)')),
+      h('div', { class: 'row' }, h('label', { class: 'inline' }, slot1, ts1.kind), ts1.tgs),
+      slot2,
+      h('p', { class: 'muted small' }, 'Talkgroup numbers or ranges, separated by commas. This limits calls received from the other side; to carry a talkgroup, also add the link to it on the Talkgroups page.'),
       h('p', { class: 'muted small' }, 'The other side must list this server (its address and the local port) with the same network ID and passphrase. Open the local UDP port in the firewall. The passphrase is kept on the server in a file only it can read; it is never shown here.'),
       h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { onclick: () => clear(form) }, 'Cancel'), h('button', { class: 'primary', onclick: save }, o ? 'Save and apply' : 'Add OpenBridge')),
       h('p', { class: 'muted small' }, 'Saving writes the configuration (a backup is kept); only what changes restarts.'),

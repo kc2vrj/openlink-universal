@@ -38,7 +38,7 @@ already configured, the UI opens the normal login page.
 | **Reflectors** | built-in M17, YSF, NXDN, P25 and D-STAR reflectors, with connected stations and how to connect | add, change, start and stop, remove (admin) |
 | **AllStar** | AllStar nodes and hubs: registration, linked nodes, nodes kept linked | connect and disconnect nodes, keep a node linked (operator); add, edit, rename and remove nodes, set the node password (admin). See `docs/allstar-hub.md` |
 | **EchoLink** | the EchoLink node: directory login, connected stations, nodes kept linked | start and stop (operator); connect, disconnect, keep a link, add, edit, rename and remove the node, set the password (admin). See `docs/echolink.md` |
-| **OpenBridge** | OpenBridge connections: target, network ID, local port, state | add, edit and remove; the passphrase is stored as a secret file (admin) |
+| **OpenBridge** | OpenBridge connections: target, network ID, local port, state, and the talkgroups accepted from the other side | add, edit and remove; the passphrase is stored as a secret file (admin) |
 | **IPSC** | IPSC links to c-Bridges and Motorola repeaters, and IPSC networks run here: role, master, peer ID, slots, members and their state | add, edit and remove; the key is stored as a secret file (admin). See `docs/ipsc.md` |
 | **Weather** | alerts in effect per area | find NWS zones by "City, ST" or ZIP code, add, rename and remove areas (admin). See `docs/builtins.md` |
 | **Announcements** | scheduled announcements, with a preview | add, edit, remove and play now (operator) |

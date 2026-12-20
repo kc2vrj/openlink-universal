@@ -1474,6 +1474,38 @@ async fn openbridge_api() {
     assert!(saved.contains("target = \"203.0.113.9:62041\"") && saved.contains("network_id = 3134001") && saved.contains("both_slots = true") && saved.contains("openbridge-OBP-1.pass"), "{saved}");
     assert_eq!(http(api, "PUT", "/api/v1/openbridge/NOPE", &[("Authorization", &bearer(&root))], Some(json!({ "target": "203.0.113.9:62041", "network_id": 1 }))).await.status, 422);
 
+    // Talkgroups it accepts: kept when left out, written to its own table, "" for any.
+    let put = |acl: Value| {
+        let mut b = json!({ "port": port, "target": "203.0.113.9:62041", "network_id": 3134001u32 });
+        b.as_object_mut().unwrap().extend(acl.as_object().unwrap().clone());
+        let auth = bearer(&root);
+        async move { http(api, "PUT", "/api/v1/openbridge/OBP-1", &[("Authorization", &auth)], Some(b)).await }
+    };
+    let acl = || {
+        let c = olu_config::Config::from_toml(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        c.systems.iter().find(|s| s.name == "OBP-1").unwrap().acl.clone().map(|a| (a.subscriber, a.tg_ts1, a.tg_ts2))
+    };
+    let mut second = new.clone();
+    second["name"] = json!("OBP-2");
+    second["port"] = json!(std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port());
+    second["tg_ts1"] = json!("DENY:9");
+    assert_eq!(http(api, "POST", "/api/v1/openbridge", &[("Authorization", &bearer(&root))], Some(second)).await.status, 200);
+    let r = put(json!({ "tg_ts1": "permit: 3134, 31370-31378", "tg_ts2": "DENY:9" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let both = Some((None, Some("PERMIT:3134,31370-31378".to_string()), Some("DENY:9".to_string())));
+    assert_eq!(acl(), both);
+    assert_eq!(put(json!({})).await.status, 200);
+    assert_eq!(acl(), both, "kept when left out");
+    for bad in ["PERMIT:", "PERMIT:abc", "3134", "PERMIT:20-10", "PERMIT:99999999"] {
+        let r = put(json!({ "tg_ts1": bad })).await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.body);
+    }
+    assert_eq!(acl(), both, "a refused change leaves the file alone");
+    let r = http(api, "GET", "/api/v1/openbridge", &[("Authorization", &bearer(&op))], None).await;
+    assert_eq!((&r.body["systems"][0]["tg_ts1"], &r.body["systems"][1]["tg_ts1"]), (&json!("PERMIT:3134,31370-31378"), &json!("DENY:9")), "{}", r.body);
+    assert_eq!(put(json!({ "tg_ts1": "", "tg_ts2": "PERMIT:ALL" })).await.status, 200);
+    assert_eq!(acl(), None);
+
     // Removed.
     assert_eq!(http(api, "DELETE", "/api/v1/openbridge/OBP-1", &[("Authorization", &bearer(&root))], None).await.status, 200);
     assert!(!std::fs::read_to_string(&path).unwrap().contains("OBP-1"));
