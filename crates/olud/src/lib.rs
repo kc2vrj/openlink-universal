@@ -252,6 +252,8 @@ async fn system_task(
     let mut ticker = tokio::time::interval(ping);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut stopping = false;
+    // The last OpenBridge call refused, so each is logged once.
+    let mut refused_stream: Option<u32> = None;
     loop {
         let outputs: Vec<Output> = tokio::select! {
             r = sock.recv_from(&mut buf) => match r {
@@ -268,7 +270,17 @@ async fn system_task(
                             Ok(d) => vec![Output::Received(d)],
                             Err(reason) => {
                                 tracing::debug!(system = %name, %from, ?reason, "OpenBridge packet dropped");
-                                bump(&status, &name, |s| s.dropped_malformed += 1);
+                                if reason == olu_dmr::DropReason::BadAuth {
+                                    bump(&status, &name, |s| s.dropped_malformed += 1);
+                                } else {
+                                    // Refused after its HMAC checked out, so the fields are the partner's.
+                                    bump(&status, &name, |s| s.dropped_filtered += 1);
+                                    if let Ok(d) = Dmrd::parse(&data[..olu_dmr::hbp::DMRD_LEN]) {
+                                        if refused_stream.replace(d.stream_id) != Some(d.stream_id) && logs::allow_event(&name) {
+                                            tracing::info!(system = %name, ?reason, src = d.src, dst = d.dst, slot = ?d.slot(), stream_id = d.stream_id, "OpenBridge call refused");
+                                        }
+                                    }
+                                }
                                 vec![]
                             }
                         },

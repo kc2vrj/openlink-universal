@@ -199,6 +199,7 @@ listen = "127.0.0.1:0"
 network_id = 3129100
 target = "{partner_addr}"
 passphrase = "obkey"
+acl = {{ tg_ts1 = "DENY:999" }}
 
 [[bridge]]
 name = "STATEWIDE"
@@ -263,6 +264,13 @@ timer_type = "NONE"
     assert_eq!(got.len(), 8);
     assert!(got.iter().all(|d| d.src == 2_000_001 && d.dst == 3100));
 
+    // A call the talkgroup rules refuse is dropped, and not counted as malformed.
+    for f in &call(2_000_001, 999, false, 0x0C0C0C0C) {
+        if let Output::Send(a, b) = partner.send(f) {
+            partner_sock.send_to(&b, a).await.unwrap();
+        }
+    }
+
     // A bad OpenBridge HMAC is dropped.
     let forged = match OpenBridge::new(OpenBridgeConfig { network_id: 1, passphrase: b"wrong".to_vec(), target: ob_addr, both_slots: false, acls: vec![] }).send(&back[0]) {
         Output::Send(_, b) => b,
@@ -277,7 +285,8 @@ timer_type = "NONE"
     let systems = http_get(api, "/api/v1/systems").await;
     assert_eq!(systems["MASTER-A"]["peers"][0]["peer_id"], 3_120_001);
     assert_eq!(systems["MASTER-B"]["peers"][0]["callsign"], "TEST2");
-    assert!(systems["OBP-1"]["dropped_malformed"].as_u64().unwrap() >= 1);
+    assert_eq!(systems["OBP-1"]["dropped_malformed"], 1);
+    assert_eq!(systems["OBP-1"]["dropped_filtered"], 8);
     let heard = http_get(api, "/api/v1/lastheard").await;
     assert!(heard.as_array().unwrap().iter().any(|e| e["src"] == 3_120_101 && e["dst"] == 1 && e["duration_ms"].is_u64()));
     let bridges = http_get(api, "/api/v1/bridges").await;

@@ -55,6 +55,7 @@ The metrics:
 | `olu_system_up` | `system`, `mode` | 1 if linked, listening or serving |
 | `olu_system_rx_packets_total`, `olu_system_tx_packets_total` | `system`, `mode` | packets |
 | `olu_system_dropped_malformed_total`, `olu_system_dropped_queue_full_total` | `system`, `mode` | drops |
+| `olu_system_dropped_filtered_total` | `system`, `mode` | OpenBridge frames refused by talkgroup, subscriber or slot rules |
 | `olu_system_dropped_queue_closed_total` | `system`, `mode` | frames for a receiver that had stopped |
 | `olu_system_dropped_late_total` | `system`, `mode` | cross bridges: audio skipped after waiting over 500 ms |
 | `olu_system_dropped_denied_total`, `olu_system_dropped_rate_limited_total` | `system`, `mode` | packets refused by the allow/deny list or over the per-source rate |

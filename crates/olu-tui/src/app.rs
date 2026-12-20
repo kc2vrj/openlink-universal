@@ -577,7 +577,7 @@ impl App {
             kv("Enabled", if t["enabled"].as_bool().unwrap_or(true) { "yes" } else { "no" }),
             kv("Listen", l["listen"].as_str().or(t["listen"].as_str()).unwrap_or("-")),
             kv("Packets", &format!("rx {}  tx {}  malformed {}  queue drops {}", l["rx_packets"], l["tx_packets"], l["dropped_malformed"], l["dropped_queue_full"])),
-            kv("Blocked", &format!("denied {}  over the packet rate {}", l["dropped_denied"].as_u64().unwrap_or(0), l["dropped_rate_limited"].as_u64().unwrap_or(0))),
+            kv("Blocked", &format!("denied {}  over the packet rate {}  call rules {}", l["dropped_denied"].as_u64().unwrap_or(0), l["dropped_rate_limited"].as_u64().unwrap_or(0), l["dropped_filtered"].as_u64().unwrap_or(0))),
         ];
         let peers = l["peers"].as_array().cloned().unwrap_or_default();
         if !peers.is_empty() {
@@ -959,7 +959,7 @@ impl App {
                     Cell::from(if peers > 0 { peers.to_string() } else { String::new() }),
                     Cell::from(num(&l["rx_packets"])),
                     Cell::from(num(&l["tx_packets"])),
-                    Cell::from(num(&serde_json::json!(l["dropped_denied"].as_u64().unwrap_or(0) + l["dropped_rate_limited"].as_u64().unwrap_or(0)))),
+                    Cell::from(num(&serde_json::json!(l["dropped_denied"].as_u64().unwrap_or(0) + l["dropped_rate_limited"].as_u64().unwrap_or(0) + l["dropped_filtered"].as_u64().unwrap_or(0)))),
                     Cell::from(num(&l["dropped_malformed"])),
                     Cell::from(num(&l["dropped_queue_full"])),
                     Cell::from(l["listen"].as_str().unwrap_or("").to_string()).dim(),

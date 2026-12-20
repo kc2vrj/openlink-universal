@@ -46,6 +46,7 @@ pub fn render(st: &Status, host: &Host, codecs: &[(String, Option<olu_codec::dvs
         ("olu_system_rx_packets_total", "Packets received.", (|s: &crate::status::SystemStatus| s.rx_packets) as fn(&crate::status::SystemStatus) -> u64),
         ("olu_system_tx_packets_total", "Packets sent.", |s| s.tx_packets),
         ("olu_system_dropped_malformed_total", "Packets dropped as malformed.", |s| s.dropped_malformed),
+        ("olu_system_dropped_filtered_total", "OpenBridge frames refused by the talkgroup, subscriber or slot rules.", |s| s.dropped_filtered),
         ("olu_system_dropped_queue_full_total", "Frames dropped because the system's queue was full.", |s| s.dropped_queue_full),
         ("olu_system_dropped_queue_closed_total", "Frames dropped because their receiver had gone.", |s| s.dropped_queue_closed),
         ("olu_system_dropped_late_total", "Cross bridges: frames dropped as too late to play.", |s| s.dropped_late),

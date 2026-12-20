@@ -504,7 +504,7 @@ function pageSystems(main) {
         h('td', { class: 'num' }, s ? String(peers) : ''),
         h('td', { class: 'num' }, s ? num(s.rx_packets) : ''),
         h('td', { class: 'num' }, s ? num(s.tx_packets) : ''),
-        h('td', { class: 'num', title: s ? `denied ${s.dropped_denied || 0}, over the packet rate ${s.dropped_rate_limited || 0}` : '' }, s ? num((s.dropped_denied || 0) + (s.dropped_rate_limited || 0)) : ''),
+        h('td', { class: 'num', title: s ? `denied ${s.dropped_denied || 0}, over the packet rate ${s.dropped_rate_limited || 0}, refused by talkgroup, subscriber or slot rules ${s.dropped_filtered || 0}` : '' }, s ? num((s.dropped_denied || 0) + (s.dropped_rate_limited || 0) + (s.dropped_filtered || 0)) : ''),
         h('td', { class: 'num' }, s ? num(s.dropped_malformed) : ''),
         h('td', { class: 'num' }, s ? num(s.dropped_queue_full) : ''),
         guest() ? null : h('td', { class: 'mono' }, listen ? listen + ' UDP' : ''),
