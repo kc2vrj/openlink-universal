@@ -8,7 +8,18 @@ to the internet.
 
 Pick one.
 
-**Debian package** (Debian 12, Ubuntu 22.04 and later; x86_64):
+**Released package** (Debian 12 and compatible; amd64). Download `install-olu.sh`, then name the
+release; without `--version` it takes the latest stable one:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/kc2vrj/openlink-universal/main/packaging/install-olu.sh
+sh install-olu.sh --version v1.1.0-beta.1
+```
+
+It checks the package against the release's `SHA256SUMS` before installing, starts `olud init` on a
+new install, and keeps the configuration on an upgrade.
+
+**Debian package built from source**:
 
 ```sh
 packaging/deb/build.sh                      # builds target/debian/olu_<version>_<arch>.deb

@@ -40,6 +40,28 @@ jobs:
         run: |
           bash packaging/deb/build.sh /tmp/olu-deb
           bash packaging/deb/smoke.sh /tmp/olu-deb/olu_*.deb
+      - name: Collect the release downloads
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export RELEASE_TAG="$GITHUB_REF_NAME"; fi
+          bash packaging/release-assets.sh "$PWD/release-assets" /tmp/olu-deb/olu_*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+  installer:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    needs: debian-package
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+      - name: Test the installer against these downloads
+        run: bash packaging/deb/install-test.sh release-assets
   hblink3-interop:
     runs-on: ubuntu-latest
     steps:
@@ -50,12 +72,13 @@ jobs:
       - name: Install system tools
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends gcc
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install HBLink3 and dmr_utils3
+      - name: Install HBLink3 at the tested revision
         run: |
-          git clone --depth 1 https://github.com/HBLink-org/hblink3.git /tmp/hblink3
+          git init -q /tmp/hblink3
           cd /tmp/hblink3
-          git checkout 1db27305c290
-          pip install --quiet -r requirements.txt || pip install --quiet dmr_utils3==0.1.31 twisted
+          git fetch -q --depth 1 https://github.com/HBLink-org/hblink3.git 1db27305c29024a47f6c2243cb44c5df47198c13
+          git checkout -q FETCH_HEAD
+          pip install --quiet -r requirements.txt
       - name: Build olud and fake_repeater
         run: |
           cargo build --locked -p olud
@@ -63,23 +86,26 @@ jobs:
       - name: Run HBLink3 interop
         run: |
           HBLINK_DIR=/tmp/hblink3 PYTHON=python3 interop/hblink3/run.sh
+  # Publishes the files the jobs above built and tested. It never changes an existing release.
   release:
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, debian-package]
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository_owner == 'kc2vrj'
+    needs: [test, msrv, debian-package, installer, hblink3-interop]
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install Debian packaging tools
-        run: apt-get update -qq && apt-get install -y --no-install-recommends dpkg-dev binutils
-      - name: Build Debian package
-        shell: bash
-        run: bash packaging/deb/build.sh /tmp/olu-deb
-      - name: Upload release assets
-        uses: softprops/action-gh-release@v1
-        if: github.repository_owner == 'kc2vrj'
+      - uses: actions/download-artifact@v4
         with:
-          files: /tmp/olu-deb/olu_*.deb
-          generate_release_notes: true
+          name: release-assets
+          path: release-assets
+      - name: Publish the release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd release-assets && sha256sum --check --strict SHA256SUMS)
+          prerelease=
+          case "$TAG" in *-*) prerelease=--prerelease ;; esac
+          gh release create "$TAG" release-assets/* --verify-tag --generate-notes $prerelease \
+            --title "OpenLink Universal ${TAG#v}"
