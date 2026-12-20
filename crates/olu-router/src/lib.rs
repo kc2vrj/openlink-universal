@@ -318,7 +318,12 @@ impl Router {
         let Some(&si) = self.index.get(from) else {
             return vec![];
         };
-        if !self.loop_guard(si, d, now) {
+        // Traffic that goes nowhere from here leaves the stream ID to a system that carries it.
+        let carried = match d.call_type() {
+            CallType::Group | CallType::Vcsbk => self.bridges.iter().any(|b| b.rules.iter().any(|r| r.active && r.tgid == d.dst && r.ts == d.slot() && self.index[&r.system] == si)),
+            CallType::Private => self.systems[si].spec.unit,
+        };
+        if !self.loop_guard(si, d, carried, now) {
             return vec![];
         }
         match d.call_type() {
@@ -340,7 +345,7 @@ impl Router {
         let Some(bi) = self.bridges.iter().position(|b| b.name == bridge) else {
             return vec![];
         };
-        if self.systems[si].spec.kind != SystemKind::Internal || !matches!(d.call_type(), CallType::Group) || !self.loop_guard(si, d, now) {
+        if self.systems[si].spec.kind != SystemKind::Internal || !matches!(d.call_type(), CallType::Group) || !self.loop_guard(si, d, true, now) {
             return vec![];
         }
         self.group(si, d, now, Some(bi))
@@ -366,8 +371,9 @@ impl Router {
     }
 
     /// OLU addition: a stream ID that first arrived from system A is dropped if it later arrives from
-    /// system B within `seen_window` (looped back, or duplicated over two paths). Bounded memory.
-    fn loop_guard(&mut self, si: usize, d: &Dmrd, now: Instant) -> bool {
+    /// system B within `seen_window` (looped back, or duplicated over two paths). Only a system
+    /// whose traffic is `carried` claims a stream ID. Bounded memory.
+    fn loop_guard(&mut self, si: usize, d: &Dmrd, carried: bool, now: Instant) -> bool {
         match self.seen.get_mut(&d.stream_id) {
             Some(s) if now.duration_since(s.last) <= self.seen_window => {
                 if s.origin != si {
@@ -382,6 +388,7 @@ impl Router {
                 }
                 s.last = now;
             }
+            _ if !carried => {}
             _ => {
                 if self.seen.insert(d.stream_id, Seen { origin: si, last: now }).is_none() {
                     self.seen_order.push_back(d.stream_id);

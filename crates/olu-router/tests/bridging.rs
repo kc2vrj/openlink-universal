@@ -378,3 +378,33 @@ fn group_data_follows_its_own_talkgroup() {
     let mut voice_only = Router::new(systems(), vec![bridge("VOICE", 3100)], Instant::now()).unwrap();
     assert!(run(&mut voice_only, "MASTER-1", &data, Instant::now()).is_empty());
 }
+
+/// A talkgroup one link accepts but no bridge carries from there must not keep the same call,
+/// arriving a little later on another link, from being bridged.
+#[test]
+fn unlinked_copy_does_not_claim_the_call() {
+    let rules = |standby: bool| {
+        vec![
+            BridgeSpec { name: "MAIN".into(), rules: vec![rule("MASTER-1", 2, 31340, true, TimerType::None, &[], &[]), rule("LINK", 1, 2, true, TimerType::None, &[], &[])] },
+            BridgeSpec { name: "STANDBY".into(), rules: vec![rule("MASTER-1", 2, 31340, standby, TimerType::None, &[], &[]), rule("OTHER", 1, 31340, standby, TimerType::None, &[], &[])] },
+        ]
+    };
+    let systems = || vec![sys("MASTER-1", SystemKind::Hbp, false), sys("LINK", SystemKind::OpenBridge, false), sys("OTHER", SystemKind::OpenBridge, false)];
+    let (other, link) = (call(3_112_728, 31340, Slot::One, 99, false), call(3_112_728, 2, Slot::One, 99, false));
+    let both = |r: &mut Router| {
+        let t = Instant::now();
+        let (mut a, mut b) = (0, 0);
+        for (i, (x, y)) in other.iter().zip(&link).enumerate() {
+            let at = t + Duration::from_millis(60 * i as u64);
+            a += r.route("OTHER", x, at).len();
+            b += r.route("LINK", y, at + Duration::from_millis(9)).len();
+        }
+        (a, b)
+    };
+    let mut r = Router::new(systems(), rules(false), Instant::now()).unwrap();
+    assert_eq!(both(&mut r), (0, 8), "the linked copy is carried");
+    // With both linked, only the first copy is.
+    let mut r = Router::new(systems(), rules(true), Instant::now()).unwrap();
+    let (a, b) = both(&mut r);
+    assert!(a > 0 && b == 0, "{a} {b}");
+}
