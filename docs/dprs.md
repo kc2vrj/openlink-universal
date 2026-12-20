@@ -4,7 +4,7 @@ OpenLink can send positions from a directly connected D-STAR, M17, YSF or DMR RF
 gateway to APRS-IS, and show them on the map of its Weather page.
 
 - D-STAR: stations select GPS-A (also called D-PRS or DV-A) in their radio. This gate accepts
-  uncompressed position reports.
+  uncompressed position reports. Checked with one real radio.
 - M17: stations send GNSS position data in the META field, in the layout of version 2 of the M17
   specification. OpenLink writes the APRS report, with course, speed and altitude when the
   station sends them.
@@ -13,7 +13,8 @@ gateway to APRS-IS, and show them on the map of its Weather page.
   radio's settings). The layout is known from other programs, not from a published specification.
   It has been checked with one real radio, in V/D mode 1. VW (voice wide) calls carry no position.
 - DMR: radios that send GPS in the embedded signalling of voice calls (GPS Info, ETSI TS 102
-  361-2). Positions off by more than 2 km are not used. Positions sent as data calls (LRRP and
+  361-2). Checked with one real radio, which sent its position once, about 7 s into the call:
+  short calls may carry none. Positions off by more than 2 km are not used. Positions sent as data calls (LRRP and
   other makers' formats) are not read. They follow ordinary DMR rules, so give their talkgroup its
   own bridge to pass them on.
 
