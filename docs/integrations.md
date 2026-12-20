@@ -63,7 +63,7 @@ The metrics:
 | `olu_calls_active` | | streams in progress |
 | `olu_xcode_streams_total`, `_frames_in_total`, `_frames_out_total`, `_codec_errors_total`, `_refused_total`, `_over_capacity_total`, `_busy_microseconds_total`, `olu_xcode_max_microseconds` | `bridge` | cross-mode bridges |
 | `olu_codec_device_open`, `_frames_total`, `_errors_total` | `device` | hardware vocoders |
-| `olu_process_uptime_seconds`, `_cpu_seconds_total`, `_resident_memory_bytes`, `_threads`, `_open_fds` | | olud itself (CPU, memory, threads and files on Linux only) |
+| `olu_process_uptime_seconds`, `_cpu_seconds_total`, `_resident_memory_bytes`, `_swap_bytes`, `_threads`, `_open_fds` | | olud itself (CPU, memory, threads and files on Linux only) |
 
 ## Home Assistant
 

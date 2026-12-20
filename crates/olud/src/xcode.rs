@@ -1241,6 +1241,42 @@ mod tests {
         assert_eq!(made(), 2);
     }
 
+    /// With OLU_TCD_LIB set to a built libolu_tcd.so: calls from start to end, as a running bridge
+    /// takes them, do not add up in memory.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn calls_give_their_memory_back_if_tcd_is_built() {
+        let Ok(path) = std::env::var("OLU_TCD_LIB") else {
+            eprintln!("OLU_TCD_LIB not set: skipped");
+            return;
+        };
+        let used_mb = || {
+            let h = crate::host::Sampler::default().sample(0);
+            (h.rss_bytes.unwrap() + h.swap_bytes.unwrap()) >> 20
+        };
+        let mut reg = Registry::new();
+        reg.add(Arc::new(Builtin));
+        reg.add(Arc::new(Tcd::load(&path).unwrap()));
+        let mut x = Transcoder::new(vec![Family::Dmr, Family::Ysf, Family::Nxdn, Family::P25, Family::Dstar, Family::Analog], reg, ident()).unwrap();
+        let t = Instant::now();
+        let mut calls = |from: u32, to: u32| {
+            for id in from..to {
+                x.tick(t);
+                for i in 0..10 {
+                    x.analog_in(&pcm_frame(id, i), t);
+                }
+                x.analog_in(&PcmFrame { stream_id: id, last: true, ..Default::default() }, t);
+                assert_eq!(x.active(), 0);
+            }
+            assert_eq!(x.stats.codec_errors, 0);
+        };
+        calls(1, 20);
+        let before = used_mb();
+        calls(20, 220);
+        let grown = used_mb().saturating_sub(before);
+        assert!(grown < 20, "200 calls left {grown} MB behind");
+    }
+
     /// DMR, NXDN and YSF all send AMBE+2: one encoder serves them, each frame encoded once, and
     /// DMR's 72-bit frames carry the same 49 bits.
     #[test]
@@ -1537,7 +1573,7 @@ mod tests {
         let mut x = Transcoder::new(vec![Family::Dmr, Family::Analog], reg, ident()).unwrap();
         x.callsigns = Some(d);
         let t = Instant::now();
-        for (stream, src, want) in [(5, "n2ifu", 3_112_345), (6, "W9NOPE", 3_100_001)] {
+        for (stream, src, want) in [(5, "n0abc", 3_112_345), (6, "W9NOPE", 3_100_001)] {
             let mut fs = vec![];
             for i in 0..6 {
                 fs.extend(x.analog_in(&PcmFrame { src: src.into(), ..pcm_frame(stream, i) }, t));
