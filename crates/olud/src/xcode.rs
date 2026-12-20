@@ -1250,6 +1250,17 @@ mod tests {
             eprintln!("OLU_TCD_LIB not set: skipped");
             return;
         };
+        // Memory is counted for the whole process: run in one of its own, away from other tests.
+        if std::env::var_os("OLU_TEST_ALONE").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "xcode::tests::calls_give_their_memory_back_if_tcd_is_built", "--nocapture"])
+                .env("OLU_TEST_ALONE", "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && text.contains("1 passed"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+            return;
+        }
         let used_mb = || {
             let h = crate::host::Sampler::default().sample(0);
             (h.rss_bytes.unwrap() + h.swap_bytes.unwrap()) >> 20
