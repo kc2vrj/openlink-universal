@@ -12,6 +12,8 @@
   They were counted as malformed.
 - The `tcd` vocoder library no longer loses over 500 KB each time a vocoder starts. Rebuild it
   with `providers/tcd/build.sh` and restart olud.
+- A DMR call accepted on a talkgroup that no bridge carries no longer keeps a second copy of the
+  same call, arriving on a linked system, from being bridged.
 - The OpenBridge page shows and edits which talkgroups a link accepts (`tg_ts1` and `tg_ts2` of its
   `[system.acl]`), and how many packets it refused.
 - `status_checkers` under `[global]` lists services that test DMR masters by logging in without the
