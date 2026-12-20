@@ -268,13 +268,17 @@ pub struct Global {
     /// Where the user list comes from: CSV with RADIO_ID, CALLSIGN, FIRST_NAME first.
     #[serde(default = "d_callsign_url")]
     pub callsign_url: String,
+    /// Addresses of services that check whether masters are up by logging in without the
+    /// passphrase. Their refused logins are logged at debug level instead of as warnings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub status_checkers: Vec<std::net::IpAddr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dprs: Option<Dprs>,
 }
 
 impl Default for Global {
     fn default() -> Global {
-        Global { ping_time_secs: d_ping(), max_missed: d_missed(), acl: None, max_pps_per_source: d_pps(), data_dir: None, callsign_lookup: false, callsign_url: d_callsign_url(), dprs: None }
+        Global { ping_time_secs: d_ping(), max_missed: d_missed(), acl: None, max_pps_per_source: d_pps(), data_dir: None, callsign_lookup: false, callsign_url: d_callsign_url(), status_checkers: vec![], dprs: None }
     }
 }
 

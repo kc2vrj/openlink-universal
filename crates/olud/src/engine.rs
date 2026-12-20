@@ -818,7 +818,7 @@ impl<'a> Ctx<'a> {
             }
             _ => None,
         };
-        Ok((tokio::spawn(crate::system_task(s.name.clone(), sock, machine, link_remote, rx, r.dmr.clone(), status.clone(), tick, dprs, stop)), Fam::Dmr, Some(local)))
+        Ok((tokio::spawn(crate::system_task(s.name.clone(), sock, machine, link_remote, rx, r.dmr.clone(), status.clone(), tick, dprs, self.cfg.global.status_checkers.clone(), stop)), Fam::Dmr, Some(local)))
     }
 
     /// The EchoLink node: its two sockets (or those handed over by its predecessor), its directory

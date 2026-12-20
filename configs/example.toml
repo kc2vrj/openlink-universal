@@ -8,6 +8,8 @@ ping_time_secs = 5
 max_missed = 3
 # max_pps_per_source = 1000      # packets/s one address may send a system (burst twice that); 0: off
 # data_dir = "/var/lib/olu"      # keep recent calls (and the callsign list) across restarts
+# status_checkers = ["192.0.2.50"]   # services that test masters without the passphrase (such as
+#                                # RefCheck.Radio): their refused logins are not logged as warnings
 # callsign_lookup = true         # callsigns for DMR IDs from RadioID.net (needs data_dir);
 #                                # cross bridges also send D-STAR/YSF/M17 speakers into DMR
 #                                # and P25 under their own radio ID

@@ -12,6 +12,8 @@
   They were counted as malformed.
 - The `tcd` vocoder library no longer loses over 500 KB each time a vocoder starts. Rebuild it
   with `providers/tcd/build.sh` and restart olud.
+- `status_checkers` under `[global]` lists services that test DMR masters by logging in without the
+  passphrase; their refused logins are no longer logged as warnings.
 - `olu_process_swap_bytes` reports olud's memory in swap, and the soak recorder counts it.
 - The install script verifies the package checksum and can install a named release.
 

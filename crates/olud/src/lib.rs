@@ -247,6 +247,7 @@ async fn system_task(
     status: Shared,
     ping: Duration,
     mut dprs: Option<dprs::DmrTap>,
+    checkers: Vec<std::net::IpAddr>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut buf = vec![0u8; 2048];
@@ -361,7 +362,7 @@ async fn system_task(
                     }
                 }
                 Output::Event(_) if !crate::logs::allow_event(&name) => {}
-                Output::Event(e) => log_event(&name, &e),
+                Output::Event(e) => log_event(&name, &e, expected_refusal(&e, ingress, &checkers)),
             }
         }
         if stopping {
@@ -463,8 +464,16 @@ pub fn dmr_secret_ok(s: &olu_config::System) -> Result<()> {
     }
 }
 
-fn log_event(system: &str, e: &Event) {
+/// Whether this is a status checker's login being refused as expected. A lockout or any other
+/// refusal is still a warning.
+fn expected_refusal(e: &Event, from: Option<SocketAddr>, checkers: &[std::net::IpAddr]) -> bool {
+    matches!(e, Event::LoginRejected { reason, .. } if reason == "bad passphrase")
+        && from.is_some_and(|f| checkers.iter().any(|c| olu_core::net::canonical(*c) == olu_core::net::canonical(f.ip())))
+}
+
+fn log_event(system: &str, e: &Event, expected: bool) {
     match e {
+        _ if expected => tracing::debug!(%system, event = ?e, "status checker"),
         Event::Dropped { .. } => tracing::info!(%system, event = ?e),
         Event::LoginRejected { .. } | Event::UplinkLost { .. } => tracing::warn!(%system, event = ?e),
         _ => tracing::info!(%system, event = ?e),
@@ -605,5 +614,23 @@ mod since_tests {
         assert_ne!(next[2]["since_unix_ms"], 5);
         // Not a list (a client link has none): left alone.
         assert_eq!(with_since(&old, json!(null)), json!(null));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_listed_checkers_wrong_passphrase_is_expected() {
+        let cfg = olu_config::Config::from_toml("version = 1\n[global]\nstatus_checkers = [\"192.0.2.50\"]\n").unwrap();
+        let refused = |reason: &str| Event::LoginRejected { peer_id: 1, reason: reason.into() };
+        let expected = |e: &Event, from: &str| expected_refusal(e, from.parse().ok(), &cfg.global.status_checkers);
+        assert!(expected(&refused("bad passphrase"), "192.0.2.50:5000"));
+        assert!(expected(&refused("bad passphrase"), "[::ffff:192.0.2.50]:5000"));
+        assert!(!expected(&refused("bad passphrase"), "192.0.2.51:5000"));
+        assert!(!expected(&refused("bad passphrase; 192.0.2.50 locked out for 300 s after 5 failures"), "192.0.2.50:5000"));
+        assert!(!expected(&refused("max peers reached"), "192.0.2.50:5000"));
+        assert!(!expected_refusal(&refused("bad passphrase"), None, &cfg.global.status_checkers));
     }
 }
