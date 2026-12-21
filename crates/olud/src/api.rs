@@ -364,7 +364,14 @@ async fn public(State(d): State<St>, h: HeaderMap) -> R {
     let lh: Vec<Value> = d.status.read().expect("status lock").last_heard.iter().take(50).map(|h| serde_json::to_value(h).unwrap_or_default()).collect();
     let mut v = json!({ "systems": public_systems(&d), "lastheard": lh });
     redact(&mut v);
+    v["positions"] = json!(public_map(&d));
     Ok(Json(v))
+}
+
+/// Guests may see the map's stations (global.dprs.public_map, with api.public_dashboard).
+fn public_map(d: &Daemon) -> bool {
+    let c = d.cur.read().expect("config");
+    c.cfg.api.public_dashboard && c.cfg.global.dprs.as_ref().is_some_and(|p| p.show_on_map && p.public_map)
 }
 
 #[derive(Deserialize)]
@@ -560,9 +567,12 @@ async fn last_heard(State(d): State<St>, h: HeaderMap) -> R {
     Ok(Json(v))
 }
 
-/// Stations for the map. Never for guests, nor for everyone who can reach an API without users.
+/// Stations for the map: for logged-in users, and for guests too with global.dprs.public_map.
+/// Never for everyone who can reach an API without users.
 async fn positions(State(d): State<St>, h: HeaderMap) -> R {
-    need(&d, &h, Role::Readonly, false)?;
+    if viewer(&d, &h)?.is_none() && !public_map(&d) {
+        return Err(err(StatusCode::UNAUTHORIZED, "log in first"));
+    }
     if !d.auth.enabled() {
         return Err(err(StatusCode::FORBIDDEN, "positions are shown to logged-in users only: set api.users_file and add a user"));
     }

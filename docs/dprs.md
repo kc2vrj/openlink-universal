@@ -65,13 +65,16 @@ callsigns, and a radio ID missing from the user list is not reported.
 - A source should carry directly heard RF and have only one APRS-IS gate. Leave remote
   reflector links and gateways that already publish the same traffic out of the source list.
 - APRS-IS publication makes the positions available to other APRS-IS users. OpenLink does
-  not put coordinates in its call history, event stream or public pages.
+  not put coordinates in its call history, event stream or public pages, unless `public_map`
+  (below) puts the map's stations on the public dashboard.
 
 ## Show stations on the map
 
 With `show_on_map = true` under `[global.dprs]`, the Weather page's map also shows the listed
 stations, each where it last reported, for an hour. Only logged-in users see them
-(`GET /api/v1/positions`); without `api.users_file` nobody does. Positions are kept in memory
+(`GET /api/v1/positions`); without `api.users_file` nobody does. Add `public_map = true` to
+show them to guests of the public dashboard (`api.public_dashboard`) as well: anyone who can
+open the dashboard then sees where the stations are. Positions are kept in memory
 and cleared when the D-PRS settings change. The map shows only positions from
 the configured sources, and still shows them while APRS-IS cannot be reached.
 
