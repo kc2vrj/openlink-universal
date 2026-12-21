@@ -5,6 +5,9 @@
 //!
 //! A room is whatever the protocol subdivides a system into: an M17 module letter, or empty for
 //! protocols whose systems are a single room.
+//!
+//! A stream on a room that is on no bridge goes nowhere, but it is still a call: it gets
+//! `CallStart`/`CallEnd` events with an empty bridge name, so it is heard like any other.
 
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -77,6 +80,8 @@ struct Bridge {
 
 pub struct BridgeRouter {
     bridges: Vec<Bridge>,
+    /// Calls on rooms that are on no bridge, one per room.
+    local: HashMap<Member, Active>,
     stream_timeout: Duration,
     seen: HashMap<u32, (String, Instant)>,
     seen_order: VecDeque<u32>,
@@ -99,6 +104,7 @@ impl BridgeRouter {
     pub fn new(specs: Vec<BridgeSpec>, stream_timeout: Duration) -> BridgeRouter {
         BridgeRouter {
             bridges: specs.into_iter().map(|spec| Bridge { spec, active: None }).collect(),
+            local: HashMap::new(),
             stream_timeout,
             seen: HashMap::new(),
             seen_order: VecDeque::new(),
@@ -121,6 +127,12 @@ impl BridgeRouter {
             if let Some(a) = b.active {
                 self.events.push(end_event(&b.spec.name, a, now));
             }
+        }
+        // A room that is now on a bridge ends its call here; the bridge carries the next one.
+        let bridged: Vec<Member> = self.local.keys().filter(|m| self.bridges.iter().any(|b| b.spec.members.contains(m))).cloned().collect();
+        for m in bridged {
+            let a = self.local.remove(&m).expect("listed");
+            self.events.push(end_event("", a, now));
         }
     }
 
@@ -165,6 +177,10 @@ impl BridgeRouter {
         let mut out = Vec::new();
         let mut delivered: HashSet<&Member> = HashSet::new();
         let timeout = self.stream_timeout;
+        if !self.bridges.iter().any(|b| b.spec.members.contains(&from)) {
+            self.route_local(from, f, now);
+            return out;
+        }
         for b in self.bridges.iter_mut().filter(|b| b.spec.members.contains(&from)) {
             if b.active.as_ref().is_some_and(|a| now.duration_since(a.last) >= timeout) {
                 let a = b.active.take().expect("checked");
@@ -199,8 +215,43 @@ impl BridgeRouter {
         out
     }
 
+    /// Keeps track of a call on a room no bridge carries; nothing is delivered.
+    fn route_local<F: BridgeFrame>(&mut self, from: Member, f: &F, now: Instant) {
+        let id = f.stream_id();
+        let timeout = self.stream_timeout;
+        if let Some(a) = self.local.get(&from) {
+            if a.stream_id != id || now.duration_since(a.last) >= timeout {
+                let a = self.local.remove(&from).expect("checked");
+                let end = a.last;
+                self.events.push(end_event("", a, end));
+            }
+        }
+        match self.local.get_mut(&from) {
+            Some(a) => a.last = now,
+            None => {
+                // A late tail of a stream that already ended does not open a new call.
+                if f.is_last() {
+                    return;
+                }
+                self.events.push(BridgeEvent::CallStart { bridge: String::new(), system: from.system.clone(), room: from.room.clone(), stream_id: id, src: f.src(), dst: f.dst() });
+                self.local.insert(from.clone(), Active { origin: from.clone(), stream_id: id, src: f.src(), started: now, last: now });
+            }
+        }
+        if f.is_last() {
+            let a = self.local.remove(&from).expect("set above");
+            self.events.push(end_event("", a, now));
+        }
+    }
+
     /// Call about once a second: closes streams that stopped without a last frame.
     pub fn tick(&mut self, now: Instant) {
+        let timeout = self.stream_timeout;
+        let stale: Vec<Member> = self.local.iter().filter(|(_, a)| now.duration_since(a.last) >= timeout).map(|(m, _)| m.clone()).collect();
+        for m in stale {
+            let a = self.local.remove(&m).expect("listed");
+            let end = a.last;
+            self.events.push(end_event("", a, end));
+        }
         for b in &mut self.bridges {
             if b.active.as_ref().is_some_and(|a| now.duration_since(a.last) >= self.stream_timeout) {
                 let a = b.active.take().expect("checked");
@@ -269,6 +320,29 @@ mod tests {
         targets.sort();
         assert_eq!(targets, vec!["REF:A", "REF:B", "UP:C"]);
         assert!(r.route("REF", "Z", &f(3, false), t + Duration::from_secs(4)).is_empty());
+    }
+
+    #[test]
+    fn unbridged_room_calls_are_heard_but_go_nowhere() {
+        let mut r = router();
+        let t = Instant::now();
+        assert!(r.route("REF", "E", &f(5, false), t).is_empty());
+        assert!(r.route("REF", "E", &f(5, false), t + Duration::from_millis(40)).is_empty());
+        let ev = r.take_events();
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert!(matches!(&ev[0], BridgeEvent::CallStart { bridge, room, stream_id: 5, .. } if bridge.is_empty() && room == "E"));
+        assert!(r.route("REF", "E", &f(5, true), t + Duration::from_millis(80)).is_empty());
+        assert!(matches!(r.take_events().as_slice(), [BridgeEvent::CallEnd { stream_id: 5, duration_ms: 80, .. }]));
+        // A late tail opens nothing; a stream that stops without one is closed by tick.
+        r.route("REF", "E", &f(5, true), t + Duration::from_millis(100));
+        assert!(r.take_events().is_empty());
+        r.route("REF", "E", &f(6, false), t + Duration::from_millis(200));
+        r.tick(t + Duration::from_millis(1300));
+        let ev = r.take_events();
+        assert!(matches!(ev.as_slice(), [BridgeEvent::CallStart { stream_id: 6, .. }, BridgeEvent::CallEnd { stream_id: 6, duration_ms: 0, .. }]), "{ev:?}");
+        // A bridged room still raises its bridge's events, not a local call.
+        r.route("REF", "A", &f(7, false), t + Duration::from_millis(1400));
+        assert!(matches!(r.take_events().as_slice(), [BridgeEvent::CallStart { bridge, .. }] if bridge == "B1"));
     }
 
     #[test]
