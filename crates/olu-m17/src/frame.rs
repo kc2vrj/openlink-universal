@@ -97,8 +97,10 @@ impl StreamFrame {
         if b.len() != STREAM_FRAME_LEN || &b[..4] != b"M17 " {
             return Err(FrameError::Length(b.len()));
         }
+        // MMDVM-Host and M17Gateway send 0x0000 here ("dummy CRC"; the gateway also rewrites
+        // the destination after it), so a zero field means "not given", as other reflectors take it.
         let want = u16::from_be_bytes([b[52], b[53]]);
-        if crc16(&b[..52]) != want {
+        if want != 0 && crc16(&b[..52]) != want {
             return Err(FrameError::Crc);
         }
         let mut meta = [0u8; 14];
@@ -226,6 +228,12 @@ mod tests {
         let mut bad = b.clone();
         bad[40] ^= 1;
         assert_eq!(StreamFrame::parse(&bad), Err(FrameError::Crc));
+        // A hotspot's frame: no CRC (zero), destination rewritten by its gateway.
+        let mut hotspot = b.clone();
+        hotspot[6] ^= 1;
+        hotspot[52] = 0;
+        hotspot[53] = 0;
+        assert_eq!(StreamFrame::parse(&hotspot).unwrap().payload, f.payload);
     }
 
     #[test]

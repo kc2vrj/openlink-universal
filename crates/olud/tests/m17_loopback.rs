@@ -212,3 +212,49 @@ module = "C"
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+/// A call on a module that is on no bridge goes nowhere else but is still heard.
+#[tokio::test]
+async fn unbridged_module_call_is_heard() {
+    let a = olud::start(
+        Config::from_toml(
+            r#"
+version = 1
+[api]
+enabled = false
+[[system]]
+name = "REF"
+mode = "m17-reflector"
+listen = "127.0.0.1:0"
+callsign = "M17-REF"
+modules = "ABCDE"
+"#,
+        )
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let ref_addr = a.addrs["REF"];
+    let talker = Radio::link("W1AW", ref_addr, 'E').await;
+    let _listener = Radio::link("K1ABC", ref_addr, 'E').await;
+    talker.talk("ALL", 0x4242, 10).await;
+    // A hotspot (MMDVM-Host + M17Gateway) sends its frames with a zero CRC field.
+    for i in 0..5u16 {
+        let f = StreamFrame {
+            stream_id: 0x4343,
+            lsf: Lsf { dst: Address::parse("M17-REF E").unwrap(), src: Address::parse("KC2VRJ").unwrap(), type_field: TypeField::VOICE_3200, meta: [0; 14] },
+            fn_: if i == 4 { i | 0x8000 } else { i },
+            payload: [0; 16],
+        };
+        let mut b = f.encode();
+        b[52] = 0;
+        b[53] = 0;
+        talker.sock.send_to(&b, ref_addr).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let st = a.status.read().unwrap();
+    let h = st.last_heard.iter().find(|h| h.protocol == "m17" && h.src_callsign.as_deref() == Some("W1AW"));
+    assert!(h.is_some_and(|h| h.module == Some('E') && h.system == "REF" && h.duration_ms.is_some()), "{:?}", st.last_heard);
+    assert!(st.last_heard.iter().any(|h| h.src_callsign.as_deref() == Some("KC2VRJ") && h.module == Some('E')), "{:?}", st.last_heard);
+}
