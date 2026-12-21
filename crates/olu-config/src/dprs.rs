@@ -17,6 +17,9 @@ pub struct Dprs {
     /// Also show the positions on the map of the Weather page, to logged-in users.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub show_on_map: bool,
+    /// Show the map's stations to guests too (with api.public_dashboard), not only to logged-in users.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub public_map: bool,
     #[serde(rename = "source")]
     pub sources: Vec<DprsSource>,
 }
@@ -101,6 +104,9 @@ impl Dprs {
             return Err(invalid(
                 "set server, login and passcode_file to send positions to APRS-IS, or show_on_map",
             ));
+        }
+        if self.public_map && !self.show_on_map {
+            return Err(invalid("public_map needs show_on_map"));
         }
         if self.sends() && !valid_server {
             return Err(invalid("server must be host:port"));

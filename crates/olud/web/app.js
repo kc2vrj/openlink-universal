@@ -1643,9 +1643,9 @@ function pageWeather(main) {
   // Areas on the map: outlines are fetched once, colours follow the alerts.
   let mapKey = '', shown = '', again = null, watched = 0, stations = [];
   const showMap = () => { mapBox.hidden = !watched && !stations.length; };
-  // Stations that sent a position (D-PRS sources with show_on_map): logged-in users only.
+  // Stations that sent a position (D-PRS sources with show_on_map): logged-in users, and guests with public_map.
   async function updateStations() {
-    if (guest() || !S.me.auth) return;
+    if (guest() ? !S.me.positions : !S.me.auth) return;
     let list;
     try { list = await get('/positions'); } catch (_) { return; }
     const first = !stations.length && !watched;
@@ -2428,14 +2428,15 @@ async function start() {
       }
     }
     let publicOn = false;
-    try { await get('/public'); publicOn = true; } catch (_) { /* off */ }
+    let pub = null;
+    try { pub = await get('/public'); publicOn = true; } catch (_) { /* off */ }
     if (!publicOn) {
       $('whoami').textContent = '';
       loginView();
       return;
     }
     // The public dashboard: Dashboard and Routing without logging in.
-    S.me = { guest: true, user: 'guest', role: 'guest' };
+    S.me = { guest: true, user: 'guest', role: 'guest', positions: !!(pub && pub.positions) };
   }
   if (guest()) replace($('whoami'), h('a', { href: '#/login' }, 'Log in'));
   else $('whoami').textContent = S.me.auth ? `${S.me.user} · ${S.me.role}` : 'read-only (no users configured)';

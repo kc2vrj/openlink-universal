@@ -467,6 +467,37 @@ async fn public_dashboard_shows_no_addresses() {
     h.stop().await;
 }
 
+/// `global.dprs.public_map`: guests of the public dashboard see the map's stations too, and are
+/// told so by /api/v1/public; without `api.public_dashboard` they still see nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn public_map_shows_stations_to_guests() {
+    let dir = tmpdir("public-map");
+    let path = dir.join("olu.toml");
+    let api_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dprs = "\n[global.dprs]\nshow_on_map = true\npublic_map = true\n\n[[global.dprs.source]]\nsystem = \"REF\"\nmodules = \"A\"\nstations = [\"*\"]\n";
+    std::fs::write(&path, config(&dir, api_port).replace("backups = 4", "backups = 4\npublic_dashboard = true") + dprs).unwrap();
+    Auth::load(&dir.join("users.toml"), 12).unwrap().add_user("viewer", Role::Readonly, "readonly password").unwrap();
+    let h = olud::run(&path).await.unwrap();
+    let api = h.api_addr.unwrap();
+    h.status.write().unwrap().positions = vec![station()];
+
+    assert_eq!(http(api, "GET", "/api/v1/public", &[], None).await.body["positions"], json!(true));
+    let r = http(api, "GET", "/api/v1/positions", &[], None).await;
+    assert_eq!((r.status, &r.body[0]["callsign"], &r.body[0]["latitude"]), (200, &json!("N0CALL"), &json!(35.75)), "{}", r.body);
+    h.stop().await;
+
+    // Public dashboard off: guests see no stations, public_map or not.
+    std::fs::write(&path, config(&dir, api_port) + dprs).unwrap();
+    let h = olud::run(&path).await.unwrap();
+    h.status.write().unwrap().positions = vec![station()];
+    assert_eq!(http(h.api_addr.unwrap(), "GET", "/api/v1/positions", &[], None).await.status, 401);
+    h.stop().await;
+}
+
+fn station() -> olud::status::Heard {
+    olud::status::Heard { callsign: "N0CALL".into(), mode: "NXDN", latitude: 35.75, longitude: -78.64, symbol: '/', time_unix_ms: olud::status::now_ms() - 1000 }
+}
+
 /// Weather areas edited through the API: the areas and the DMR bridges carrying their talkgroups
 /// change together. The alerts service is a closed local port: nothing leaves the host.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
