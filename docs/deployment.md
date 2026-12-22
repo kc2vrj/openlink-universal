@@ -118,7 +118,7 @@ Settings worth setting on a server:
 ```toml
 [global]
 data_dir = "/var/lib/olu"     # recent calls survive restarts; needed for callsign_lookup
-callsign_lookup = true        # callsigns and names for DMR IDs, from RadioID.net (refreshed daily)
+callsign_lookup = true        # callsigns and names for DMR/P25 and NXDN IDs, from RadioID.net (refreshed daily)
 
 [api]
 listen = "127.0.0.1:8080"

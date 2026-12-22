@@ -483,7 +483,9 @@ impl<'a> Ctx<'a> {
             Ok(mut xc) => {
                 xc.max_streams = b.max_streams as usize;
                 if cfg.global.callsign_lookup {
-                    xc.callsigns = Some(self.status.read().expect("status lock").callsigns.clone());
+                    let st = self.status.read().expect("status lock");
+                    xc.callsigns = Some(st.callsigns.clone());
+                    xc.nxdn_callsigns = Some(st.nxdn_callsigns.clone());
                 }
                 self.insert_status(&sys, "transcoder", None, "idle");
                 tracing::info!(bridge = %b.name, modes = ?modes, "cross bridge started");

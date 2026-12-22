@@ -288,6 +288,7 @@ impl Stream {
     fn ident(&self, bridge: Ident) -> Ident {
         Ident { radio_id: self.radio_id.unwrap_or(bridge.radio_id), analog_src: self.from == Family::Analog, ..bridge }
     }
+
 }
 
 /// What one received frame carries.
@@ -309,6 +310,8 @@ pub(crate) struct Transcoder {
     pub max_streams: usize,
     /// Callsign -> radio ID, for the source of calls from callsign modes into DMR and P25.
     pub callsigns: Option<std::sync::Arc<crate::callsigns::Directory>>,
+    /// NXDN IDs (their own numbering) -> callsigns, so an NXDN speaker is named in other modes.
+    pub nxdn_callsigns: Option<std::sync::Arc<crate::callsigns::Directory>>,
     pub stats: Stats,
     /// Vocoders made ahead, while no stream runs: starting one takes several milliseconds
     /// (about 6 for an AMBE+2 encoder), which at the start of a call would delay its first frame.
@@ -326,7 +329,7 @@ impl Transcoder {
                 }
             }
         }
-        Ok(Transcoder { families, registry, ident, streams: HashMap::new(), max_streams: 0, callsigns: None, stats: Stats::default(), spare_enc: HashMap::new(), spare_dec: HashMap::new() })
+        Ok(Transcoder { families, registry, ident, streams: HashMap::new(), max_streams: 0, callsigns: None, nxdn_callsigns: None, stats: Stats::default(), spare_enc: HashMap::new(), spare_dec: HashMap::new() })
     }
 
     /// Makes one encoder and one decoder for each mode of the bridge, for the next stream. Run
@@ -395,14 +398,23 @@ impl Transcoder {
         self.stats.streams += 1;
         let decode = outs.iter().any(|o| !o.pass);
         let s = src.trim();
-        let radio_id = self.callsigns.as_ref().filter(|_| s.parse::<u32>().is_err() && s.bytes().any(|b| b.is_ascii_alphabetic())).and_then(|d| d.id_of(s));
-        if let Some(id) = radio_id {
-            tracing::debug!(?from, src = s, radio_id = id, "speaker's radio ID found from the callsign");
-        }
-        // DMR and P25 IDs share the RadioID numbering; NXDN's and AllStar node numbers do not.
-        let callsign = self.callsigns.as_ref().filter(|_| matches!(from, Family::Dmr | Family::P25)).and_then(|d| d.lookup(s.parse().ok()?)).map(|(c, _)| c);
+        // DMR and P25 IDs share the RadioID numbering; NXDN has its own list; AllStar node
+        // numbers have none.
+        let ids = match from {
+            Family::Dmr | Family::P25 => self.callsigns.as_ref(),
+            Family::Nxdn => self.nxdn_callsigns.as_ref(),
+            _ => None,
+        };
+        let callsign = ids.and_then(|d| d.lookup(s.parse().ok()?)).map(|(c, _)| c);
         if let Some(c) = &callsign {
             tracing::debug!(?from, src = s, callsign = %c, "speaker's callsign found from the radio ID");
+        }
+        // A speaker heard by callsign (or an NXDN speaker, whose ID means nothing in DMR or
+        // P25) goes into DMR and P25 under their own radio ID.
+        let by_call = if from == Family::Nxdn { callsign.as_deref() } else { Some(s).filter(|s| s.parse::<u32>().is_err() && s.bytes().any(|b| b.is_ascii_alphabetic())) };
+        let radio_id = self.callsigns.as_ref().zip(by_call).and_then(|(d, c)| d.id_of(c));
+        if let Some(id) = radio_id {
+            tracing::debug!(?from, src = s, radio_id = id, "speaker's radio ID found from the callsign");
         }
         Ok(Stream { dec, profile, decode, src, from, radio_id, callsign, outs, last_seen: now, level: self.ident.level_dbfs.map(crate::level::Leveler::new), highpass: self.ident.highpass_hz.filter(|_| from == Family::Analog).map(crate::level::HighPass::new), expander: (from == Family::Analog && self.ident.expander).then(crate::level::Expander::new) })
     }
@@ -512,7 +524,7 @@ impl Transcoder {
                 } else {
                     o.buf.extend_from_slice(&pcm);
                 }
-                Self::drain(o, &s.src, s.callsign.as_deref().unwrap_or(&s.src), ident, false, &mut self.stats, &mut out);
+                Self::drain(o, &s.src, id_src(s.from, s.callsign.as_deref(), &s.src), s.callsign.as_deref().unwrap_or(&s.src), ident, false, &mut self.stats, &mut out);
             }
         }
         if last {
@@ -643,7 +655,7 @@ impl Transcoder {
     fn finish(mut s: Stream, ident: Ident, stats: &mut Stats, out: &mut Vec<Emit>) {
         let ident = s.ident(ident);
         for o in &mut s.outs {
-            Self::drain(o, &s.src, s.callsign.as_deref().unwrap_or(&s.src), ident, true, stats, out);
+            Self::drain(o, &s.src, id_src(s.from, s.callsign.as_deref(), &s.src), s.callsign.as_deref().unwrap_or(&s.src), ident, true, stats, out);
         }
     }
 
@@ -686,7 +698,7 @@ impl Transcoder {
     /// of the stream.
     /// `call` names the speaker in the callsign modes: their callsign if known, else `src`.
     #[allow(clippy::too_many_arguments)]
-    fn drain(o: &mut Out, src: &str, call: &str, ident: Ident, end: bool, stats: &mut Stats, out: &mut Vec<Emit>) {
+    fn drain(o: &mut Out, src: &str, id_src: &str, call: &str, ident: Ident, end: bool, stats: &mut Stats, out: &mut Vec<Emit>) {
         let n = o.family.frame_samples();
         if end {
             // M17 and D-STAR mark their last voice frame, so they need one (D-STAR only once
@@ -743,7 +755,7 @@ impl Transcoder {
             };
             stats.frames_out += 1;
             if o.family == Family::Dmr && o.n == 0 {
-                let mut b = CallBuilder::new(Lc::new(LC_OPT_GROUP, ident.dmr_tg, src_id(src, ident)), 1, false, o.stream);
+                let mut b = CallBuilder::new(Lc::new(LC_OPT_GROUP, ident.dmr_tg, src_id(id_src, ident)), 1, false, o.stream);
                 out.push(Emit::Dmr(b.header()));
                 o.dmr = Some(b);
             }
@@ -777,7 +789,7 @@ impl Transcoder {
                         payload: coded.expect("M17 encodes").try_into().expect("16 bytes"),
                     })
                 }
-                Family::P25 => Emit::P25(p25_record(o.n, &coded.expect("P25 encodes"), src_id(src, ident), o.stream)),
+                Family::P25 => Emit::P25(p25_record(o.n, &coded.expect("P25 encodes"), src_id(id_src, ident), o.stream)),
                 Family::Dmr => {
                     let c = coded.expect("DMR encodes");
                     let mut frames = [[0u8; AMBE_BYTES]; 3];
@@ -820,7 +832,7 @@ impl Transcoder {
                     let mut rec = vec![0u8; record_len(END).expect("end record")];
                     rec[0] = END;
                     let mut f = DataFrame::new(rec).expect("valid");
-                    (f.stream_id, f.src) = (o.stream, src_id(src, ident));
+                    (f.stream_id, f.src) = (o.stream, src_id(id_src, ident));
                     out.push(Emit::P25(f));
                 }
                 Family::Dmr => {
@@ -889,6 +901,16 @@ fn ysf_call(src: &str, ident: Ident) -> olu_ysf::Callsign {
         olu_ysf::Callsign::new(&s.to_ascii_uppercase())
     } else {
         ident.ysf
+    }
+}
+
+/// The source to take DMR and P25 IDs from: an NXDN ID is not one, so an NXDN speaker goes by
+/// their callsign (then their own radio ID, or the bridge's).
+fn id_src<'a>(from: Family, callsign: Option<&'a str>, src: &'a str) -> &'a str {
+    match (from, callsign) {
+        (Family::Nxdn, Some(c)) => c,
+        (Family::Nxdn, None) => "",
+        _ => src,
     }
 }
 
@@ -1573,6 +1595,37 @@ mod tests {
 
     /// With OLU_TCD_LIB: a speaker named by callsign goes into DMR under their own radio ID;
     /// one not in the list, under the bridge's.
+    /// With OLU_TCD_LIB: an NXDN speaker goes into DMR under their own DMR ID, found from their
+    /// NXDN ID's callsign (an NXDN ID is not a DMR ID); one not in the lists, under the bridge's.
+    #[test]
+    fn nxdn_speakers_get_their_dmr_id() {
+        let Some(reg) = registry().filter(|r| r.can_encode(Profile::Ambe2) && r.can_encode(Profile::Ambe2Dmr)) else {
+            eprintln!("OLU_TCD_LIB not set: skipped");
+            return;
+        };
+        let dmr = Arc::new(crate::callsigns::Directory::default());
+        dmr.replace(crate::callsigns::parse("RADIO_ID,CALLSIGN,FIRST_NAME\n3134086,KC2VRJ,Paul\n"));
+        let nxdn = Arc::new(crate::callsigns::Directory::default());
+        nxdn.replace(crate::callsigns::parse("RADIO_ID,CALLSIGN,FIRST_NAME\n34086,KC2VRJ,Paul\n"));
+        let t = Instant::now();
+        for (stream, nxdn_id, want) in [(11u32, 34086u16, 3_134_086u32), (12, 34087, 3_100_001)] {
+            // An NXDN call from `nxdn_id` (the analog side sends under the bridge's NXDN ID).
+            let mut a = Transcoder::new(vec![Family::Analog, Family::Nxdn], reg.clone(), Ident { nxdn_id, ..ident() }).unwrap();
+            let mut fs = vec![];
+            for i in 0..20 {
+                fs.extend(a.analog_in(&pcm_frame(stream, i), t));
+            }
+            fs.extend(a.analog_in(&PcmFrame { stream_id: stream, last: true, ..Default::default() }, t));
+            let mut x = Transcoder::new(vec![Family::Nxdn, Family::Dmr], reg.clone(), ident()).unwrap();
+            x.callsigns = Some(dmr.clone());
+            x.nxdn_callsigns = Some(nxdn.clone());
+            let out: Vec<Dmrd> = fs.iter().flat_map(|e| if let Emit::Nxdn(f) = e { x.nxdn_in(f, t) } else { panic!() }).map(|e| if let Emit::Dmr(f) = e { f } else { panic!() }).collect();
+            assert!(!out.is_empty(), "{nxdn_id}");
+            assert_eq!(classify(&out[0]), Burst::Header(Some(Lc::new(LC_OPT_GROUP, 9, want))), "{nxdn_id}");
+            assert!(out.iter().all(|f| f.src == want), "{nxdn_id}");
+        }
+    }
+
     #[test]
     fn callsign_speakers_get_their_radio_id() {
         let Some(reg) = registry().filter(|r| r.can_encode(Profile::Ambe2Dmr)) else {

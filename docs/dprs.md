@@ -20,7 +20,7 @@ gateway to APRS-IS, and show them on the map of its Weather page.
 - NXDN: radios that send their position as a short data call (Icom's NMEA `$GxRMC` layout and
   Kenwood's binary layouts), from gateways linked to an NXDN reflector. The layouts follow other
   gateways' code; no real radio has been tried here. NXDN IDs are not DMR IDs: with an NXDN
-  source, `global.callsign_lookup` also downloads RadioID.net's NXDN ID list (about 1 MB, daily)
+  system, `global.callsign_lookup` also downloads RadioID.net's NXDN ID list (about 1 MB, daily)
   into `global.data_dir`, and a sender whose ID is not on it is not shown. P25 positions are not
   read: the P25 reflector link carries voice only.
 

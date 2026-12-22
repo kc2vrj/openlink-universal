@@ -50,7 +50,7 @@ pub struct SystemStatus {
     pub echolink: serde_json::Value,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct LastHeard {
     pub time_unix_ms: u128,
     /// "dmr", "m17", "ysf", "dstar", "nxdn", "p25", "analog" (USRP and IAX2) or "echolink".
@@ -165,6 +165,17 @@ impl Status {
                 h.src_name = Some(name).filter(|n| !n.is_empty());
             }
         }
+        // NXDN IDs have their own list; the ID comes as `src` or as a number in place of a callsign.
+        if h.protocol == "nxdn" {
+            let id = if h.src != 0 { Some(h.src) } else { h.src_callsign.as_deref().and_then(|c| c.trim().parse().ok()) };
+            if let Some((call, name)) = id.filter(|&id| id != 0).and_then(|id| self.nxdn_callsigns.lookup(id).map(|v| (id, v))).map(|(id, (c, n))| {
+                h.src = id;
+                (c, n)
+            }) {
+                h.src_callsign = Some(call);
+                h.src_name = Some(name).filter(|n| !n.is_empty());
+            }
+        }
         if self.last_heard.len() >= LAST_HEARD_CAP {
             self.last_heard.pop_back();
         }
@@ -253,5 +264,25 @@ pub mod persist {
                 }
             }
         })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NXDN callers are named from the NXDN ID list (not the DMR one), whether the ID comes
+    /// as `src` or as a number in place of a callsign; unknown IDs stay as they are.
+    #[test]
+    fn nxdn_callers_are_named_from_the_nxdn_list() {
+        let mut st = Status::default();
+        st.callsigns.replace(crate::callsigns::parse("RADIO_ID,CALLSIGN,FIRST_NAME\n34086,W0DMR,Dee\n"));
+        st.nxdn_callsigns.replace(crate::callsigns::parse("RADIO_ID,CALLSIGN,FIRST_NAME\n34086,KC2VRJ,Paul\n"));
+        let call = |src: u32, cs: Option<&str>| LastHeard { protocol: "nxdn", system: "xc:NC440".into(), src, src_callsign: cs.map(str::to_string), ..Default::default() };
+        st.push_heard(call(0, Some("34086")));
+        st.push_heard(call(34086, None));
+        st.push_heard(call(0, Some("40000")));
+        let h: Vec<_> = st.last_heard.iter().rev().map(|h| (h.src, h.src_callsign.clone(), h.src_name.clone())).collect();
+        let paul = (34086, Some("KC2VRJ".to_string()), Some("Paul".to_string()));
+        assert_eq!(h, [paul.clone(), paul, (0, Some("40000".to_string()), None)]);
     }
 }
