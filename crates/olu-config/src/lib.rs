@@ -261,8 +261,9 @@ pub struct Global {
     /// Unset: nothing is kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_dir: Option<String>,
-    /// Show callsigns and first names for DMR and P25 radio IDs, from the RadioID.net user list
-    /// (downloaded into data_dir and refreshed daily).
+    /// Show callsigns and first names for DMR and P25 radio IDs, from the RadioID.net user list,
+    /// and for NXDN IDs from RadioID.net's NXDN list when there is an NXDN system (both
+    /// downloaded into data_dir and refreshed daily).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub callsign_lookup: bool,
     /// Where the user list comes from: CSV with RADIO_ID, CALLSIGN, FIRST_NAME first.

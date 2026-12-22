@@ -1,4 +1,5 @@
-//! Callsigns and first names for DMR (and P25) radio IDs, from the RadioID.net user list. The
+//! Callsigns and first names for DMR (and P25) radio IDs, from the RadioID.net user list, and
+//! for NXDN IDs from its NXDN list. The
 //! list (about 17 MB of CSV, updated daily upstream) is kept in `global.data_dir`, loaded at
 //! start and refreshed once a day; calls are labelled as they start.
 
