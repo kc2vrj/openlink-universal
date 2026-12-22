@@ -140,6 +140,10 @@ pub struct Status {
     /// Callsigns for NXDN radio IDs (loaded only for NXDN position sources).
     #[serde(skip)]
     pub nxdn_callsigns: Arc<crate::callsigns::Directory>,
+    /// Per cross bridge ("xc:NAME"): (output stream ID, real speaker) for calls sent under the
+    /// bridge's identity, so last heard shows who is really talking.
+    #[serde(skip)]
+    pub xc_labels: BTreeMap<String, Vec<(u32, String)>>,
     /// Announcements (kept in data_dir; empty and unsaveable without one).
     #[serde(skip)]
     pub announce: Arc<crate::announce::Store>,
@@ -159,6 +163,22 @@ pub fn now_ms() -> u128 {
 
 impl Status {
     pub fn push_heard(&mut self, mut h: LastHeard) {
+        let label = self.xc_labels.get(&h.system).and_then(|v| v.iter().find(|(s, _)| *s == h.stream_id)).map(|(_, l)| l.clone());
+        if let Some(l) = label {
+            h.src_callsign = Some(l);
+            h.src_name = None;
+        } else {
+            self.name_caller(&mut h);
+        }
+        if self.last_heard.len() >= LAST_HEARD_CAP {
+            self.last_heard.pop_back();
+        }
+        self.bus.emit("call_start", serde_json::to_value(&h).unwrap_or_default());
+        self.last_heard.push_front(h);
+    }
+
+    /// The caller's callsign and name from the radio ID lists.
+    fn name_caller(&self, h: &mut LastHeard) {
         if h.src_callsign.is_none() && h.src != 0 && matches!(h.protocol, "dmr" | "p25") {
             if let Some((call, name)) = self.callsigns.lookup(h.src) {
                 h.src_callsign = Some(call);
@@ -176,11 +196,6 @@ impl Status {
                 h.src_name = Some(name).filter(|n| !n.is_empty());
             }
         }
-        if self.last_heard.len() >= LAST_HEARD_CAP {
-            self.last_heard.pop_back();
-        }
-        self.bus.emit("call_start", serde_json::to_value(&h).unwrap_or_default());
-        self.last_heard.push_front(h);
     }
 
     /// A call ended: record its length.
@@ -284,5 +299,18 @@ mod tests {
         let h: Vec<_> = st.last_heard.iter().rev().map(|h| (h.src, h.src_callsign.clone(), h.src_name.clone())).collect();
         let paul = (34086, Some("KC2VRJ".to_string()), Some("Paul".to_string()));
         assert_eq!(h, [paul.clone(), paul, (0, Some("40000".to_string()), None)]);
+    }
+
+    /// A cross bridge's call sent under the bridge's own IDs shows the real speaker.
+    #[test]
+    fn cross_bridge_calls_show_the_real_speaker() {
+        let mut st = Status::default();
+        st.callsigns.replace(crate::callsigns::parse("RADIO_ID,CALLSIGN,FIRST_NAME\n3134086,KC2VRJ,Paul\n"));
+        st.xc_labels.insert("xc:NC440".into(), vec![(7, "AllStar 42235".into())]);
+        let call = |stream_id: u32| LastHeard { protocol: "dmr", system: "xc:NC440".into(), src: 3134086, stream_id, ..Default::default() };
+        st.push_heard(call(7));
+        st.push_heard(call(8));
+        let h: Vec<_> = st.last_heard.iter().rev().map(|h| (h.src_callsign.clone(), h.src_name.clone())).collect();
+        assert_eq!(h, [(Some("AllStar 42235".to_string()), None), (Some("KC2VRJ".to_string()), Some("Paul".to_string()))]);
     }
 }
