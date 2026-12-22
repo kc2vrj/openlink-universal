@@ -260,6 +260,9 @@ struct Out {
 }
 
 struct Stream {
+    /// Who is really speaking, for last heard, when the outputs carry the bridge's identity
+    /// (an AllStar node, an ID or callsign not in the lists).
+    label: Option<String>,
     dec: Option<Box<dyn Decoder>>,
     /// The profile received.
     profile: Option<Profile>,
@@ -351,6 +354,13 @@ impl Transcoder {
         }
     }
 
+    /// (output stream ID, real speaker) for the calls going out under the bridge's identity.
+    pub(crate) fn speaker_labels(&self) -> Vec<(u32, String)> {
+        let mut v: Vec<(u32, String)> = self.streams.values().flatten().filter_map(|s| s.label.as_ref().map(|l| (s, l))).flat_map(|(s, l)| s.outs.iter().map(move |o| (o.stream, l.clone()))).collect();
+        v.sort();
+        v
+    }
+
     fn encoder(&mut self, p: Profile) -> Result<Box<dyn Encoder>, String> {
         match self.spare_enc.remove(&p) {
             Some(e) => Ok(e),
@@ -416,7 +426,8 @@ impl Transcoder {
         if let Some(id) = radio_id {
             tracing::debug!(?from, src = s, radio_id = id, "speaker's radio ID found from the callsign");
         }
-        Ok(Stream { dec, profile, decode, src, from, radio_id, callsign, outs, last_seen: now, level: self.ident.level_dbfs.map(crate::level::Leveler::new), highpass: self.ident.highpass_hz.filter(|_| from == Family::Analog).map(crate::level::HighPass::new), expander: (from == Family::Analog && self.ident.expander).then(crate::level::Expander::new) })
+        let label = (callsign.is_none() && radio_id.is_none()).then(|| speaker_label(from, &src)).flatten();
+        Ok(Stream { label, dec, profile, decode, src, from, radio_id, callsign, outs, last_seen: now, level: self.ident.level_dbfs.map(crate::level::Leveler::new), highpass: self.ident.highpass_hz.filter(|_| from == Family::Analog).map(crate::level::HighPass::new), expander: (from == Family::Analog && self.ident.expander).then(crate::level::Expander::new) })
     }
 
     /// One received frame. `refuse` says why the stream must not be transcoded (from this frame
@@ -904,6 +915,22 @@ fn ysf_call(src: &str, ident: Ident) -> olu_ysf::Callsign {
     }
 }
 
+/// How last heard names a speaker the outputs cannot carry: an AllStar node by its number, an
+/// ID by its mode, a callsign as it is.
+fn speaker_label(from: Family, src: &str) -> Option<String> {
+    let s = src.trim();
+    if s.is_empty() {
+        return None;
+    }
+    Some(match (from, s.parse::<u64>()) {
+        (Family::Analog, Ok(n)) if n < 1_000_000 => format!("AllStar {n}"),
+        (Family::Nxdn, Ok(_)) => format!("NXDN {s}"),
+        (Family::Dmr, Ok(_)) => format!("DMR {s}"),
+        (Family::P25, Ok(_)) => format!("P25 {s}"),
+        _ => s.to_string(),
+    })
+}
+
 /// The source to take DMR and P25 IDs from: an NXDN ID is not one, so an NXDN speaker goes by
 /// their callsign (then their own radio ID, or the bridge's).
 fn id_src<'a>(from: Family, callsign: Option<&'a str>, src: &'a str) -> &'a str {
@@ -1082,6 +1109,7 @@ pub(crate) async fn task(name: String, mut xc: Transcoder, legs: Wired, status: 
     let (mut ysf_rx, ysf_tx) = legs.ysf;
     let (mut dmr_rx, dmr_tx) = legs.dmr;
     let mut gate = crate::overload::StreamGate::default();
+    let mut labels: Vec<(u32, String)> = vec![];
     let mut ticker = tokio::time::interval(Duration::from_millis(100));
     // Codec providers block (software vocoders take up to a few ms a frame, hardware longer): on a
     // multi-threaded runtime the worker hands its other tasks on while this one runs a codec, so
@@ -1134,6 +1162,12 @@ pub(crate) async fn task(name: String, mut xc: Transcoder, legs: Wired, status: 
             out
         };
         let out = if multi { tokio::task::block_in_place(run) } else { run() };
+        // Before the frames go out, so last heard finds the speaker when the call starts.
+        let now_labels = xc.speaker_labels();
+        if now_labels != labels {
+            status.write().expect("status lock").xc_labels.insert(system.clone(), now_labels.clone());
+            labels = now_labels;
+        }
         let now = Instant::now();
         let sent: Vec<Sent> = out
             .into_iter()
@@ -1595,6 +1629,27 @@ mod tests {
 
     /// With OLU_TCD_LIB: a speaker named by callsign goes into DMR under their own radio ID;
     /// one not in the list, under the bridge's.
+    /// A call sent under the bridge's identity carries its real speaker (for last heard) while
+    /// it lasts: an AllStar node by number; a speaker the lists know does not need one.
+    #[test]
+    fn unidentified_speakers_are_labelled() {
+        let Some(reg) = registry() else {
+            eprintln!("Codec 2 not installed: skipped");
+            return;
+        };
+        let mut x = Transcoder::new(vec![Family::Analog, Family::M17], reg, ident()).unwrap();
+        let t = Instant::now();
+        let out: Vec<Emit> = (0..3).flat_map(|i| x.analog_in(&PcmFrame { src: "42235".into(), ..pcm_frame(21, i) }, t)).collect();
+        let stream = out.iter().find_map(|e| if let Emit::M17(f) = e { Some(u32::from(f.stream_id)) } else { None }).expect("M17 frames");
+        assert_eq!(x.speaker_labels(), [(stream, "AllStar 42235".to_string())]);
+        x.analog_in(&PcmFrame { stream_id: 21, last: true, ..Default::default() }, t);
+        assert!(x.speaker_labels().is_empty());
+        assert_eq!(speaker_label(Family::Nxdn, "34087").as_deref(), Some("NXDN 34087"));
+        assert_eq!(speaker_label(Family::Analog, "3134086").as_deref(), Some("3134086"));
+        assert_eq!(speaker_label(Family::Ysf, " W1AW ").as_deref(), Some("W1AW"));
+        assert_eq!(speaker_label(Family::Analog, " "), None);
+    }
+
     /// With OLU_TCD_LIB: an NXDN speaker goes into DMR under their own DMR ID, found from their
     /// NXDN ID's callsign (an NXDN ID is not a DMR ID); one not in the lists, under the bridge's.
     #[test]
