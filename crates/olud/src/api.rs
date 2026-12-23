@@ -138,6 +138,8 @@ pub const PATHS: &[&str] = &[
     "/api/v1/weather/pbx/trunks",
     "/api/v1/weather/{system}",
     "/api/v1/weather/{system}/test-call",
+    "/api/v1/keys",
+    "/api/v1/keys/{name}",
     "/metrics",
 ];
 
@@ -208,6 +210,8 @@ pub fn router(d: St, _tls: bool) -> Router {
         .route("/api/v1/announcements/:id/play", post(ann_play))
         .route("/api/v1/weather/:system", put(weather_put))
         .route("/api/v1/weather/:system/test-call", post(weather_test_call))
+        .route("/api/v1/keys", get(keys_list).post(keys_add))
+        .route("/api/v1/keys/:name", axum::routing::patch(keys_update).delete(keys_delete))
         .route("/metrics", get(metrics))
         .merge(crate::web::router())
         .layer(DefaultBodyLimit::max(1 << 20))
@@ -2235,6 +2239,141 @@ async fn weather_test_call(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): C
     ], Body::from_stream(stream)).into_response())
 }
 
+/// The secrets file that holds all project keys, outside the repo.
+const KEYS_FILE: &str = "/root/.secrets/olu.env";
+
+/// One key's entry in the secrets file: NAME=value.
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+struct KeyEntry {
+    name: String,
+    value: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct KeyReq {
+    name: String,
+    value: String,
+}
+
+/// Reads the secrets file into a vec of (name, value) pairs.
+fn read_keys() -> Vec<KeyEntry> {
+    let Ok(data) = std::fs::read_to_string(KEYS_FILE) else {
+        return Vec::new();
+    };
+    data.lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            let (name, value) = l.split_once('=')?;
+            Some(KeyEntry {
+                name: name.trim().to_string(),
+                value: value.trim().to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Writes the full list of keys back to the secrets file, atomically, mode 0600.
+fn write_keys(keys: &[KeyEntry]) -> Result<(), ApiError> {
+    let mut out = String::new();
+    for k in keys {
+        out.push_str(&format!("{}={}\n", k.name, k.value));
+    }
+    let path = std::path::Path::new(KEYS_FILE);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    crate::control::write_atomic(path, out.as_bytes(), true).map_err(|e| {
+        err(StatusCode::INTERNAL_SERVER_ERROR, format!("saving keys: {e}"))
+    })?;
+    Ok(())
+}
+
+async fn keys_list(
+    State(d): State<St>,
+    h: HeaderMap,
+    ConnectInfo(ci): ConnectInfo<SocketAddr>,
+) -> R {
+    let p = need(&d, &h, Role::Admin, false)?;
+    let keys = read_keys();
+    let v: Vec<Value> = keys
+        .into_iter()
+        .map(|k| {
+            json!({
+                "name": k.name,
+                "source": "file",
+                "set": !k.value.is_empty(),
+            })
+        })
+        .collect();
+    d.audit.record(&p.name, &client(&ci), "list keys", "", true, "");
+    Ok(Json(json!({ "keys": v })))
+}
+
+async fn keys_add(
+    State(d): State<St>,
+    h: HeaderMap,
+    ConnectInfo(ci): ConnectInfo<SocketAddr>,
+    Json(q): Json<KeyReq>,
+) -> R {
+    let p = need(&d, &h, Role::Admin, true)?;
+    if q.name.is_empty()
+        || q.name.len() > 64
+        || !q.name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "key name: letters, digits, _ and -"));
+    }
+    if q.value.len() > 512 || q.value.chars().any(char::is_control) {
+        return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "key value: one line of at most 512 characters"));
+    }
+    let mut keys = read_keys();
+    if keys.iter().any(|k| k.name.eq_ignore_ascii_case(&q.name)) {
+        return Err(err(StatusCode::CONFLICT, format!("key {} already exists", q.name)));
+    }
+    keys.push(KeyEntry { name: q.name.clone(), value: q.value.clone() });
+    write_keys(&keys).map_err(|e| e)?;
+    d.audit.record(&p.name, &client(&ci), "add key", &q.name, true, "");
+    Ok(Json(json!({ "ok": true, "name": q.name })))
+}
+
+async fn keys_update(
+    State(d): State<St>,
+    h: HeaderMap,
+    ConnectInfo(ci): ConnectInfo<SocketAddr>,
+    Path(name): Path<String>,
+    Json(q): Json<KeyReq>,
+) -> R {
+    let p = need(&d, &h, Role::Admin, true)?;
+    if q.value.len() > 512 || q.value.chars().any(char::is_control) {
+        return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "key value: one line of at most 512 characters"));
+    }
+    let mut keys = read_keys();
+    let found = keys.iter_mut().find(|k| k.name.eq_ignore_ascii_case(&name));
+    let Some(k) = found else {
+        return Err(err(StatusCode::NOT_FOUND, format!("no key {name}")));
+    };
+    k.value = q.value.clone();
+    write_keys(&keys).map_err(|e| e)?;
+    d.audit.record(&p.name, &client(&ci), "update key", &name, true, "");
+    Ok(Json(json!({ "ok": true, "name": name })))
+}
+
+async fn keys_delete(
+    State(d): State<St>,
+    h: HeaderMap,
+    ConnectInfo(ci): ConnectInfo<SocketAddr>,
+    Path(name): Path<String>,
+) -> R {
+    let p = need(&d, &h, Role::Admin, true)?;
+    let mut keys = read_keys();
+    let len = keys.len();
+    keys.retain(|k| !k.name.eq_ignore_ascii_case(&name));
+    if keys.len() == len {
+        return Err(err(StatusCode::NOT_FOUND, format!("no key {name}")));
+    }
+    write_keys(&keys).map_err(|e| e)?;
+    d.audit.record(&p.name, &client(&ci), "delete key", &name, true, "");
+    Ok(Json(json!({ "ok": true, "name": name })))
+}
 async fn item_delete(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Path((kind, name)): Path<(String, String)>) -> R {
     let p = need(&d, &h, Role::Admin, true)?;
     kind_ok(&kind)?;
