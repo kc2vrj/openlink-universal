@@ -253,6 +253,7 @@ const PAGES = [
   ['config', 'Config', 'admin', pageConfig],
   ['users', 'Users', 'readonly', pageUsers],
   ['audit', 'Audit', 'admin', pageAudit],
+  ['keys', 'Keys', 'admin', pageKeys],
 ];
 
 // The top bar: a page by itself, or [menu, its pages]. A page in no menu is shown by itself at the end.
@@ -260,7 +261,7 @@ const MENU = [
   '', 'routing',
   ['Networks', ['systems', 'allstar', 'echolink', 'dstar', 'reflectors', 'openbridge', 'ipsc']],
   ['Services', ['talkgroups', 'announcements', 'weather']],
-  ['Admin', ['host', 'codecs', 'logs', 'config', 'users', 'audit']],
+  ['Admin', ['host', 'codecs', 'logs', 'config', 'users', 'audit', 'keys']],
 ];
 
 const canSee = (p) => (guest() ? !!p[4] : can(p[2]));
@@ -2350,6 +2351,58 @@ function pageAudit(main) {
   const draw = () => replace(box, table(['Time', 'User', 'From', 'Action', 'Target', 'Result', 'Detail'], list.map((e) => h('tr', {}, h('td', { class: 'nowrap' }, dateTime(e.time_unix_ms)), h('td', {}, e.user), h('td', { class: 'mono' }, e.client), h('td', {}, e.action), h('td', {}, e.target), h('td', {}, h('span', { class: 'badge ' + (e.ok ? 'ok' : 'bad') }, e.ok ? 'ok' : 'failed')), h('td', { class: 'muted' }, e.detail || ''))), 'Nothing recorded yet.'));
   get('/audit?limit=500').then((l) => { list = l; draw(); }).catch(fail);
   return { onAudit(e) { list.unshift(e); draw(); } };
+}
+
+// ---------- Keys ----------
+// Admin page to enter and manage project keys (aprs.fi key, PBX secret, etc.).
+// Keys are written to /root/.secrets/olu.env and never shown in the clear.
+function pageKeys(main) {
+  const box = h('div');
+  const form = h('div');
+  add(main, form, box);
+  let keys = [];
+  async function load() {
+    try { keys = (await get('/keys')).keys || []; } catch (e) { fail(e); return; }
+    draw();
+  }
+
+  // ---------- Keys ----------
+  function draw() {
+    const rows = keys.map((k) => {
+      const setBtn = h('span');
+      const change = h('button', { class: 'small', onclick: () => {
+        const v = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'new value', size: 24 });
+        const setDone = h('button', { class: 'small primary', onclick: async () => {
+          try { await api('PATCH', '/api/v1/keys/' + encodeURIComponent(k.name), { value: v.value }); toast(`${k.name}: updated`, 'ok'); load(); } catch (er) { fail(er); }
+        } }, 'Set');
+        const cancel = h('button', { class: 'small ghost', onclick: draw }, 'Cancel');
+        replace(setBtn, v, setDone, ' ', cancel);
+      } }, 'Change');
+      const del = h('button', { class: 'small danger', onclick: async () => {
+        if (!confirm(`Remove key ${k.name}?`)) return;
+        try { await api('DELETE', '/api/v1/keys/' + encodeURIComponent(k.name)); load(); } catch (er) { fail(er); }
+      } }, 'Remove');
+      return h('tr', {},
+        h('td', {}, h('strong', {}, k.name)),
+        h('td', {}, k.source),
+        h('td', {}, k.set ? 'yes' : 'no'),
+        h('td', { class: 'nowrap' }, change, ' ', del));
+    });
+    const body = keys.length ? table(['Name', 'Source', 'Set', ''], rows) : h('p', { class: 'muted' }, 'No keys yet.');
+    replace(box, h('section', { class: 'panel' },
+      h('h2', {}, 'Keys', h('span', { class: 'muted' }, 'Keys are written to the server secrets file and never shown here in the clear.')), body));
+  }
+  const name = h('input', { placeholder: 'key name', autocomplete: 'off' });
+  const val = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'key value' });
+  const msg = h('div');
+  add(form, h('section', { class: 'panel' },
+    h('h2', {}, 'Add key'),
+    h('form', { class: 'row', onsubmit: async (e) => {
+      e.preventDefault();
+      try { await api('POST', '/api/v1/keys', { name: name.value.trim(), value: val.value }); toast(`${name.value.trim()}: added`, 'ok'); name.value = ''; val.value = ''; load(); } catch (er) { replace(msg, h('div', { class: 'msg bad' }, er.message)); } } },
+      name, val, h('button', { class: 'primary', type: 'submit' }, 'Add')), msg));
+  load();
+  return {};
 }
 
 // ---------- login and public dashboard ----------
