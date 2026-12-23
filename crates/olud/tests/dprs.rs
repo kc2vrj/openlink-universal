@@ -409,8 +409,8 @@ async fn gates_ysf_positions_from_the_listed_gateway() {
     talk("N0LINK", "N0CALL").await;
     talk("N0RPT", "N1USER").await;
     assert!(timeout(Duration::from_millis(250), server.accept()).await.is_err());
-    talk("N0RPT-ND", "N0CALL-AL").await;
-    assert_eq!(one_line(&server).await, "N0CALL>APZOLU,C4FM*,qAR,N0CALL-10:!3545.00N/07838.40W[\r\n");
+    talk("N0RPT-ND", "N0CALL-7").await;
+    assert_eq!(one_line(&server).await, "N0CALL-7>APZOLU,C4FM*,qAR,N0CALL-10:!3545.00N/07838.40W[\r\n");
     h.stop().await;
 }
 
