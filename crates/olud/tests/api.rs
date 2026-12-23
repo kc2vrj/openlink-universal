@@ -398,7 +398,6 @@ async fn keys_use_the_configured_store_and_return_only_metadata() {
     let initial = http(api, "GET", endpoint, &headers, None).await;
     assert_eq!(initial.body, json!({"keys": [
         {"name": "EXISTING", "source": "file", "description": null, "set": true, "masked": "•••••••••alue"},
-        {"name": "OLU_APRS_PASSCODE", "source": "known", "description": "APRS-IS passcode for D-PRS position forwarding (global.dprs.passcode_file)", "set": false, "masked": null},
         {"name": "OLU_APRSFI_KEY", "source": "known", "description": "aprs.fi API key for station lookups", "set": false, "masked": null}
     ]}));
 

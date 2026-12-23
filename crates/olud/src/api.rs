@@ -2304,7 +2304,6 @@ struct KeyValue {
 /// These are listed on the Keys page so the admin only enters values,
 /// never invents names. Custom keys can still be added via POST /keys.
 const KNOWN_KEYS: &[(&str, &str)] = &[
-    ("OLU_APRS_PASSCODE", "APRS-IS passcode for D-PRS position forwarding (global.dprs.passcode_file)"),
     ("OLU_APRSFI_KEY", "aprs.fi API key for station lookups"),
 ];
 

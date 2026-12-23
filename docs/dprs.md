@@ -29,14 +29,13 @@ Same-mode bridges still carry the original data.
 ## Configure a source
 
 Set up a D-STAR, M17, YSF or NXDN reflector or a DMR master in OpenLink, then add a block like this to the configuration.
-Use your own APRS-IS login and passcode, and make the passcode file readable by the daemon.
-The file should contain the passcode on one line.
+Use your own callsign as the APRS-IS login. OpenLink works out its passcode; to give one yourself,
+add `passcode_file`, a file the daemon can read with the passcode on one line.
 
 ```toml
 [global.dprs]
 server = "rotate.aprs2.net:14580"
 login = "N0CALL-10"
-passcode_file = "/var/lib/olu/secrets/aprs-is.pass"
 
 [[global.dprs.source]]
 system = "DSTAR-LOCAL"
@@ -78,7 +77,7 @@ open the dashboard then sees where the stations are. Positions are kept in memor
 and cleared when the D-PRS settings change. The map shows only positions from
 the configured sources, and still shows them while APRS-IS cannot be reached.
 
-To use the map without APRS-IS, leave out `server`, `login` and `passcode_file`. No account is
+To use the map without APRS-IS, leave out `server` and `login`. No account is
 needed and nothing is sent anywhere.
 
 ## Applying it

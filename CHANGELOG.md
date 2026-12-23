@@ -5,6 +5,8 @@
 - Added opt-in D-STAR GPS-A forwarding to APRS-IS from selected direct RF gateways.
 - The same gate sends M17 positions (GNSS data in the META field, specification version 2), YSF
   positions (V/D voice data channel) and DMR positions (GPS Info in embedded signalling).
+- D-PRS works out the APRS-IS passcode from the login's callsign when `passcode_file` is left out, and
+  the Keys page has a passcode generator.
 - `stations = ["*"]` in a D-PRS source reports every station; `address` and `peer` are optional.
 - `show_on_map` under `[global.dprs]` shows those stations on the Weather page's map to logged-in
   users. It works without an APRS-IS login too; nothing is then sent.
