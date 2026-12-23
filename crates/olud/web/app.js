@@ -2354,15 +2354,20 @@ function pageAudit(main) {
 }
 
 // ---------- Keys ----------
-// Admin page to enter and manage project keys (aprs.fi key, PBX secret, etc.).
-// Keys are written to /root/.secrets/olu.env and never shown in the clear.
+// Admin page to manage entries in the dedicated key store.
 function pageKeys(main) {
   const box = h('div');
   const form = h('div');
   add(main, form, box);
   let keys = [];
   async function load() {
-    try { keys = (await get('/keys')).keys || []; } catch (e) { fail(e); return; }
+    try { keys = (await get('/keys')).keys || []; }
+    catch (e) {
+      form.hidden = true;
+      replace(box, h('div', { class: 'msg bad', role: 'alert' }, e.message));
+      return;
+    }
+    form.hidden = false;
     draw();
   }
 
@@ -2371,29 +2376,31 @@ function pageKeys(main) {
     const rows = keys.map((k) => {
       const setBtn = h('span');
       const change = h('button', { class: 'small', onclick: () => {
-        const v = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'new value', size: 24 });
+        const v = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'new value', 'aria-label': `New value for ${k.name}`, size: 24 });
         const setDone = h('button', { class: 'small primary', onclick: async () => {
           try { await api('PATCH', '/api/v1/keys/' + encodeURIComponent(k.name), { value: v.value }); toast(`${k.name}: updated`, 'ok'); load(); } catch (er) { fail(er); }
         } }, 'Set');
         const cancel = h('button', { class: 'small ghost', onclick: draw }, 'Cancel');
         replace(setBtn, v, setDone, ' ', cancel);
+        v.focus();
       } }, 'Change');
       const del = h('button', { class: 'small danger', onclick: async () => {
         if (!confirm(`Remove key ${k.name}?`)) return;
         try { await api('DELETE', '/api/v1/keys/' + encodeURIComponent(k.name)); load(); } catch (er) { fail(er); }
       } }, 'Remove');
+      const masked = k.masked ? h('code', {}, k.masked) : h('span', { class: 'muted' }, 'not set');
       return h('tr', {},
         h('td', {}, h('strong', {}, k.name)),
-        h('td', {}, k.source),
-        h('td', {}, k.set ? 'yes' : 'no'),
-        h('td', { class: 'nowrap' }, change, ' ', del));
+        h('td', { class: 'muted small' }, k.description || (k.source || 'file')),
+        h('td', {}, masked),
+        h('td', { class: 'nowrap' }, change, ' ', del, ' ', setBtn));
     });
-    const body = keys.length ? table(['Name', 'Source', 'Set', ''], rows) : h('p', { class: 'muted' }, 'No keys yet.');
+    const body = keys.length ? table(['Name', 'Purpose', 'Value', ''], rows) : h('p', { class: 'muted' }, 'No keys yet.');
     replace(box, h('section', { class: 'panel' },
-      h('h2', {}, 'Keys', h('span', { class: 'muted' }, 'Keys are written to the server secrets file and never shown here in the clear.')), body));
+      h('h2', {}, 'Keys', h('span', { class: 'muted' }, 'Values are masked (dots + last 4). Keys are saved to the dedicated server file. Configure each integration separately.')), body));
   }
-  const name = h('input', { placeholder: 'key name', autocomplete: 'off' });
-  const val = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'key value' });
+  const name = h('input', { placeholder: 'key name', 'aria-label': 'Key name', autocomplete: 'off', required: true });
+  const val = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'key value', 'aria-label': 'Key value' });
   const msg = h('div');
   add(form, h('section', { class: 'panel' },
     h('h2', {}, 'Add key'),

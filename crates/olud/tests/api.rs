@@ -302,6 +302,130 @@ async fn roles_config_users_tokens_audit_events() {
     h.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn session_actions_apply_to_http_and_events() {
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+
+    let dir = tmpdir("session-actions");
+    let path = dir.join("olu.toml");
+    std::fs::write(&path, config(&dir, 0)).unwrap();
+    let users = Auth::load(&dir.join("users.toml"), 12).unwrap();
+    users.add_user("owner", Role::Admin, "owner password").unwrap();
+    users.add_user("member", Role::Admin, "member password").unwrap();
+    let h = olud::run(&path).await.unwrap();
+    let api = h.api_addr.unwrap();
+    let (owner, _) = login(api, "owner", "owner password").await;
+    let (member, cookie) = login(api, "member", "member password").await;
+
+    let mut request = format!("ws://{api}/api/v1/events").into_client_request().unwrap();
+    request.headers_mut().insert("origin", format!("http://{api}").parse().unwrap());
+    request.headers_mut().insert("cookie", cookie.parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let hello: Value = serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(hello["data"]["role"], "admin");
+
+    let reply = http(api, "PATCH", "/api/v1/users/member", &[("Authorization", &bearer(&owner))], Some(json!({"role": "readonly"}))).await;
+    assert_eq!(reply.status, 200);
+    assert_eq!(http(api, "GET", "/api/v1/audit", &[("Authorization", &bearer(&member))], None).await.status, 403);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ws.next().await.unwrap().unwrap() {
+                Message::Close(_) => break,
+                Message::Text(text) => {
+                    let event: Value = serde_json::from_str(&text).unwrap();
+                    assert_ne!(event["kind"], "audit");
+                }
+                _ => {}
+            }
+        }
+    }).await.unwrap();
+
+    assert_eq!(http(api, "POST", "/api/v1/auth/logout", &[("Cookie", &cookie)], None).await.status, 403);
+    assert_eq!(http(api, "GET", "/api/v1/auth/me", &[("Cookie", &cookie)], None).await.status, 200);
+    let change = http(api, "POST", "/api/v1/auth/password", &[("Cookie", &cookie), ("X-OLU-CSRF", "1")],
+        Some(json!({"old": "member password", "new": "updated member password"}))).await;
+    assert_eq!(change.status, 200);
+    assert_eq!(http(api, "GET", "/api/v1/auth/me", &[("Cookie", &cookie)], None).await.status, 401);
+    let (_, cookie) = login(api, "member", "updated member password").await;
+    assert_eq!(http(api, "POST", "/api/v1/auth/logout", &[("Cookie", &cookie), ("X-OLU-CSRF", "1")], None).await.status, 200);
+    assert_eq!(http(api, "GET", "/api/v1/auth/me", &[("Cookie", &cookie)], None).await.status, 401);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_configuration_edits_keep_both_changes() {
+    let dir = tmpdir("concurrent-config");
+    let path = dir.join("olu.toml");
+    std::fs::write(&path, config(&dir, 0)).unwrap();
+    let users = Auth::load(&dir.join("users.toml"), 12).unwrap();
+    users.add_user("op", Role::Operator, "operator password").unwrap();
+    let h = olud::run(&path).await.unwrap();
+    let api = h.api_addr.unwrap();
+    let (token, _) = login(api, "op", "operator password").await;
+    let auth = [("Authorization", bearer(&token))];
+    let headers = [(auth[0].0, auth[0].1.as_str())];
+    let disabled = Some(json!({"enabled": false}));
+    let (first, second) = tokio::join!(
+        http(api, "PUT", "/api/v1/systems/REF/enabled", &headers, disabled.clone()),
+        http(api, "PUT", "/api/v1/systems/REF2/enabled", &headers, disabled),
+    );
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert_eq!(second.status, 200, "{}", second.body);
+    let saved = olu_config::Config::from_toml(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(saved.systems.iter().all(|s| !s.enabled));
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn keys_use_the_configured_store_and_return_only_metadata() {
+    let dir = tmpdir("keys");
+    let path = dir.join("olu.toml");
+    let keys = dir.join("keys.env");
+    let config = config(&dir, 0).replace("[api]", &format!("[api]\nkeys_file = \"{}\"", keys.display()));
+    std::fs::write(&path, config).unwrap();
+    std::fs::write(&keys, "# Keep this comment\r\nEXISTING=initial-value\r\n").unwrap();
+    let users = Auth::load(&dir.join("users.toml"), 12).unwrap();
+    users.add_user("admin", Role::Admin, "administrator password").unwrap();
+    users.add_user("reader", Role::Readonly, "read only password").unwrap();
+    let h = olud::run(&path).await.unwrap();
+    let api = h.api_addr.unwrap();
+    let (token, _) = login(api, "admin", "administrator password").await;
+    let (reader, _) = login(api, "reader", "read only password").await;
+    let auth = bearer(&token);
+    let headers = [("Authorization", auth.as_str())];
+    let endpoint = "/api/v1/keys";
+    assert_eq!(http(api, "GET", endpoint, &[("Authorization", &bearer(&reader))], None).await.status, 403);
+    let initial = http(api, "GET", endpoint, &headers, None).await;
+    assert_eq!(initial.body, json!({"keys": [
+        {"name": "EXISTING", "source": "file", "description": null, "set": true, "masked": "•••••••••alue"},
+        {"name": "OLU_APRS_PASSCODE", "source": "known", "description": "APRS-IS passcode for D-PRS position forwarding (global.dprs.passcode_file)", "set": false, "masked": null},
+        {"name": "OLU_APRSFI_KEY", "source": "known", "description": "aprs.fi API key for station lookups", "set": false, "masked": null}
+    ]}));
+
+    let updated = http(api, "PATCH", "/api/v1/keys/existing", &headers, Some(json!({"value": "updated-value"}))).await;
+    assert_eq!(updated.status, 200, "{}", updated.body);
+    assert_eq!(std::fs::read_to_string(&keys).unwrap(), "# Keep this comment\r\nEXISTING=updated-value\r\n");
+    let (first, second) = tokio::join!(
+        http(api, "POST", endpoint, &headers, Some(json!({"name": "FIRST", "value": "one"}))),
+        http(api, "POST", endpoint, &headers, Some(json!({"name": "SECOND", "value": "two"}))),
+    );
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert_eq!(second.status, 200, "{}", second.body);
+    let contents = std::fs::read_to_string(&keys).unwrap();
+    assert!(contents.contains("FIRST=one") && contents.contains("SECOND=two"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&keys).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert_eq!(http(api, "DELETE", "/api/v1/keys/first", &headers, None).await.status, 200);
+    assert_eq!(http(api, "DELETE", "/api/v1/keys/first", &headers, None).await.status, 404);
+    std::fs::write(&keys, [0xff]).unwrap();
+    assert_eq!(http(api, "POST", endpoint, &headers, Some(json!({"name": "THIRD", "value": "three"}))).await.status, 500);
+    assert_eq!(std::fs::read(&keys).unwrap(), [0xff]);
+    h.stop().await;
+}
+
 /// Connect from a chosen loopback source address.
 async fn connect_from(src: &str, api: SocketAddr) -> tokio::net::TcpStream {
     let s = tokio::net::TcpSocket::new_v4().unwrap();
