@@ -17,9 +17,9 @@ See `docs/adr/` for decisions. Overview:
             |   decode-once / encode-once-per-profile, PCM DSP            |
             |                                                             |
             |   control plane: config (TOML, validated, atomic reload),   |
-            |   state/store (SQLite), metrics, REST/WS API (Axum)          |
+            |   file-backed state, metrics, REST/WS API (Axum)          |
             +-------------------------------------------------------------+
-                 ^ web dashboard (React)   ^ TUI (Ratatui, via API)
+                 ^ web dashboard (JavaScript)   ^ TUI (Ratatui, via API)
 ```
 
 ## Workspace layout (Cargo)
@@ -40,7 +40,8 @@ See `docs/adr/` for decisions. Overview:
 | `crates/olu-dstar` | D-STAR header/CRC, DSVT, DExtra, DCS and DPlus reflector and client |
 | `crates/olu-migrate` | `hblink.cfg` and static `rules.py` import (parsed, never executed) |
 | `crates/olud` | Daemon binary wiring adapters + router + API |
-| later | `olu-codec*`, `olu-api`, `olu-tui`, `dashboard/` |
+| `crates/olu-echolink` | EchoLink packet and directory formats |
+| `crates/olu-tui` | Ratatui client for the management API |
 
 ## Concurrency rules
 - Each adapter instance owns its socket and state machine on its own Tokio task. Nothing global is locked
@@ -53,4 +54,4 @@ See `docs/adr/` for decisions. Overview:
 
 ## Wire-format rule
 Every parser takes `&[u8]` and returns a typed value or a typed error. It never panics or indexes out of bounds,
-and fuzz targets cover it. Every encoder round-trips through its parser in tests.
+and parser vectors, loopback tests and randomized ingress tests cover portions of the supported protocols. Every encoder round-trips through its parser in tests.

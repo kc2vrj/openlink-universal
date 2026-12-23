@@ -49,3 +49,4 @@ libc.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "test-util"] }
 tokio-tungstenite = "0.24"
+tower = { version = "0.5", features = ["util"] }

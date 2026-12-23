@@ -93,6 +93,11 @@ known users, an `allow` list or a VPN removes this risk entirely.
   - Demoting a user takes effect at once.
 - API tokens (for Prometheus, Home Assistant and scripts) are shown once and stored as SHA-256
   hashes.
+- The admin Keys page uses the optional `api.keys_file` setting. Choose a dedicated file in
+  the daemon's writable state directory. Writes use mode 0600. The page sets file entries.
+  Configure each integration separately and keep the key store out of shell and service
+  environment-file configuration. An existing installation can copy its previous key
+  entries into the configured file without changing its existing secrets file.
 - Roles:
   - readonly: looks at status, calls, logs and codecs.
   - operator: also enables and disables systems and reloads the configuration.

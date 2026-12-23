@@ -1201,6 +1201,7 @@ dependencies = [
  "tokio-tungstenite",
  "toml",
  "toml_edit",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "ureq",

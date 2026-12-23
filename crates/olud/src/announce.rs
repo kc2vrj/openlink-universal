@@ -82,7 +82,16 @@ fn date_time(s: &str) -> Option<(i32, i32, i32, i32, i32)> {
     if p.next().is_some() || !(2000..=2200).contains(&y) || !(1..=12).contains(&mo) || !(1..=31).contains(&da) {
         return None;
     }
-    let (h, m) = hhmm(&t[..t.len().min(5)])?;
+    let days = match mo {
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if da > days {
+        return None;
+    }
+    let (h, m) = hhmm(t.get(..5)?)?;
     Some((y, mo, da, h, m))
 }
 
@@ -576,6 +585,15 @@ mod tests {
 
     fn at(y: i32, mo: i32, d: i32, h: i32, m: i32) -> i64 {
         local::to_unix(y, mo, d, h, m)
+    }
+
+    #[test]
+    fn one_time_schedule_validates_dates() {
+        assert_eq!(date_time("2028-02-29T09:30"), Some((2028, 2, 29, 9, 30)));
+        assert_eq!(date_time("2028-02-29T09:30:00"), Some((2028, 2, 29, 9, 30)));
+        assert_eq!(date_time("2100-02-29T09:30"), None);
+        assert_eq!(date_time("2028-04-31T09:30"), None);
+        assert_eq!(date_time("2028-04-30T"), None);
     }
 
     #[test]

@@ -262,12 +262,19 @@ impl Daemon {
     }
 
     /// Copy the file as it is on disk now into the backup directory; keep the newest `keep`.
-    fn backup_current(&self, keep: usize) -> Result<Option<String>> {
-        let (Some(path), Some(dir)) = (&self.path, self.backup_dir()) else { return Ok(None) };
-        let Ok(old) = std::fs::read(path) else { return Ok(None) };
+    fn backup_current(&self, old: &[u8], keep: usize) -> Result<Option<String>> {
+        let Some(dir) = self.backup_dir() else { return Ok(None) };
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-        let name = format!("{}-{}.toml", self.stem(), stamp(crate::status::now_ms()));
-        write_atomic(&dir.join(&name), &old, true)?;
+        let stem = self.stem();
+        let mut time = crate::status::now_ms();
+        let name = loop {
+            let name = format!("{stem}-{}.toml", stamp(time));
+            if !dir.join(&name).try_exists()? {
+                break name;
+            }
+            time += 1;
+        };
+        write_atomic(&dir.join(&name), old, true)?;
         let mut all = self.backups();
         if all.len() > keep {
             all.sort_by(|a, b| b.name.cmp(&a.name));
@@ -309,22 +316,26 @@ impl Daemon {
     /// stop it between stopping the engine and starting the new one or rolling back.
     pub async fn apply(self: &Arc<Self>, text: &str, write: bool) -> std::result::Result<Report, String> {
         let (d, text) = (self.clone(), text.to_string());
-        tokio::spawn(async move { d.apply_now(&text, write).await }).await.unwrap_or_else(|e| Err(format!("applying failed: {e}")))
+        tokio::spawn(async move {
+            let mut engine = d.engine.lock().await;
+            d.apply_now(&mut engine, &text, write).await
+        }).await.unwrap_or_else(|e| Err(format!("applying failed: {e}")))
     }
 
-    async fn apply_now(&self, text: &str, write: bool) -> std::result::Result<Report, String> {
-        let mut engine = self.engine.lock().await;
+    async fn apply_now(&self, engine: &mut Option<Engine>, text: &str, write: bool) -> std::result::Result<Report, String> {
         if self.exiting.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("olud is stopping".into());
         }
         let (cfg, mut report) = self.check(text)?;
-        let write = write && self.path.is_some();
-        let old_disk = if write { blocking_io(|| self.path.as_ref().and_then(|p| std::fs::read(p).ok())) } else { None };
-        if write {
+        let old_disk = if let Some(path) = self.path.as_ref().filter(|_| write) {
+            let old = blocking_io(|| std::fs::read(path)).map_err(|e| format!("reading current configuration: {e}"))?;
             let keep = cfg.api.backups.max(1);
-            report.backup = blocking_io(|| self.backup_current(keep)).map_err(|e| format!("backing up: {e:#}"))?;
-            blocking_io(|| write_atomic(self.path.as_ref().expect("write needs a path"), text.as_bytes(), false)).map_err(|e| format!("writing: {e:#}"))?;
-        }
+            report.backup = blocking_io(|| self.backup_current(&old, keep)).map_err(|e| format!("backing up: {e:#}"))?;
+            blocking_io(|| write_atomic(path, text.as_bytes(), false)).map_err(|e| format!("writing: {e:#}"))?;
+            Some((path, old))
+        } else {
+            None
+        };
         if let Some(e) = engine.as_mut() {
             match e.update(&cfg).await {
                 Ok(Some(restarted)) => {
@@ -369,36 +380,55 @@ impl Daemon {
                 Ok(report)
             }
             Err(err) => {
-                // Put back what was there and run it again.
-                if let (true, Some(old)) = (write, &old_disk) {
-                    if let Err(e) = blocking_io(|| write_atomic(self.path.as_ref().expect("path"), old, false)) {
+                let mut restored = true;
+                if let Some((path, old)) = old_disk {
+                    if let Err(e) = blocking_io(|| write_atomic(path, &old, false)) {
                         tracing::error!(error = %e, "restoring the previous configuration file failed");
+                        restored = false;
                     }
                 }
                 let prev = self.cur.read().expect("config").cfg.clone();
                 match crate::start_engine(prev, self.status.clone()).await {
-                    Ok(e) => *engine = Some(e),
-                    Err(e2) => tracing::error!(error = %e2, "restarting the previous configuration failed: nothing is running"),
+                    Ok(e) => {
+                        let mut current = self.cur.write().expect("config");
+                        current.addrs = e.addrs.clone();
+                        current.registry = e.registry.clone();
+                        *engine = Some(e);
+                    }
+                    Err(e2) => {
+                        tracing::error!(error = %e2, "restarting the previous configuration failed: nothing is running");
+                        restored = false;
+                    }
                 }
-                Err(format!("not applied, previous configuration restored: {err:#}"))
+                let recovery = if restored { "previous configuration restored" } else { "recovery incomplete; check server logs" };
+                Err(format!("not applied, {recovery}: {err:#}"))
             }
         }
     }
 
     /// Re-read the configuration file and apply it.
     pub async fn reload(self: &Arc<Self>) -> std::result::Result<Report, String> {
-        let path = self.path.clone().ok_or("no configuration file")?;
-        let text = blocking_io(|| std::fs::read_to_string(&path)).map_err(|e| format!("reading {}: {e}", path.display()))?;
-        self.apply(&text, false).await
+        let d = self.clone();
+        tokio::spawn(async move {
+            let mut engine = d.engine.lock().await;
+            let path = d.path.as_ref().ok_or("no configuration file")?;
+            let text = blocking_io(|| std::fs::read_to_string(path)).map_err(|e| format!("reading {}: {e}", path.display()))?;
+            d.apply_now(&mut engine, &text, false).await
+        }).await.unwrap_or_else(|e| Err(format!("reloading failed: {e}")))
     }
 
     /// Change the configuration text with `toml_edit` (comments and layout kept) and apply it.
-    pub async fn edit(self: &Arc<Self>, f: impl FnOnce(&mut toml_edit::DocumentMut) -> std::result::Result<(), String>) -> std::result::Result<Report, String> {
-        let text = self.cur.read().expect("config").text.clone();
-        let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("current configuration: {e}"))?;
-        f(&mut doc)?;
-        self.apply(&doc.to_string(), true).await
+    pub async fn edit(self: &Arc<Self>, f: impl FnOnce(&mut toml_edit::DocumentMut) -> std::result::Result<(), String> + Send + 'static) -> std::result::Result<Report, String> {
+        let d = self.clone();
+        tokio::spawn(async move {
+            let mut engine = d.engine.lock().await;
+            let text = d.cur.read().expect("config").text.clone();
+            let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("current configuration: {e}"))?;
+            f(&mut doc)?;
+            d.apply_now(&mut engine, &doc.to_string(), true).await
+        }).await.unwrap_or_else(|e| Err(format!("editing failed: {e}")))
     }
+
 }
 
 #[cfg(test)]
@@ -411,6 +441,34 @@ mod tests {
         // 2026-12-09 13:00:05.959 UTC
         assert_eq!(stamp(1_796_821_205_959), "20261209T130005959Z");
         assert_eq!(stamp(951_782_400_000), "20000229T000000000Z");
+    }
+
+    #[tokio::test]
+    async fn overlapping_edits_use_the_latest_configuration() {
+        let dir = std::env::temp_dir().join(format!("olu-overlapping-edits-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("olu.toml");
+        let text = "version = 1\n[api]\nenabled = false\n".to_string();
+        std::fs::write(&path, &text).unwrap();
+        let cfg = Config::from_toml(&text).unwrap();
+        let daemon = Daemon::new(cfg, text, Some(path.clone()), Default::default()).unwrap();
+        let (first, second) = tokio::join!(
+            daemon.edit(|doc| {
+                doc["api"]["public_dashboard"] = toml_edit::value(true);
+                Ok(())
+            }),
+            daemon.edit(|doc| {
+                doc["api"]["metrics_public"] = toml_edit::value(true);
+                Ok(())
+            }),
+        );
+        first.unwrap();
+        second.unwrap();
+        let saved = Config::from_toml(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert!(saved.api.public_dashboard && saved.api.metrics_public);
+        assert_eq!(daemon.backups().len(), 2);
+        daemon.stop().await;
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

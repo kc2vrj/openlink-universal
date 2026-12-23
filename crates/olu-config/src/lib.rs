@@ -302,6 +302,9 @@ pub struct Api {
     /// Append-only audit log (JSON lines). Recent entries are also kept in memory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audit_file: Option<String>,
+    /// Dedicated key store for the admin Keys page, in NAME=value format.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys_file: Option<String>,
     /// PEM certificate chain and private key: serve HTTPS instead of HTTP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_cert: Option<String>,
@@ -354,6 +357,7 @@ impl Default for Api {
             enabled: true,
             users_file: None,
             audit_file: None,
+            keys_file: None,
             tls_cert: None,
             tls_key: None,
             public_dashboard: false,
