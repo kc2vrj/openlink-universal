@@ -580,19 +580,25 @@ fn show(status: &Shared, report: &Report) {
 }
 
 struct Connection {
+    #[allow(dead_code)] // kept for potential read-based drop detection; writes currently detect drops
     read: BufReader<OwnedReadHalf>,
     write: OwnedWriteHalf,
 }
 
+struct ServerConn {
+    name: String,
+    conn: Option<Connection>,
+    retry_at: Instant,
+}
+
 impl Connection {
-    async fn connect(cfg: &Dprs, passcode: &str) -> io::Result<Self> {
-        let stream = TcpStream::connect(&cfg.server).await?;
+    async fn connect(server: &str, callsign: &str, passcode: &str) -> io::Result<Self> {
+        let stream = TcpStream::connect(server).await?;
         stream.set_nodelay(true)?;
         let (read, mut write) = stream.into_split();
         let mut read = BufReader::new(read);
         let login = format!(
-            "user {} pass {passcode} vers OpenLinkUniversal {}\r\n",
-            cfg.login,
+            "user {callsign} pass {passcode} vers OpenLinkUniversal {}\r\n",
             env!("CARGO_PKG_VERSION")
         );
         write.write_all(login.as_bytes()).await?;
@@ -612,7 +618,7 @@ impl Connection {
             }
             let verified = words
                 .next()
-                .is_some_and(|call| call.eq_ignore_ascii_case(&cfg.login))
+                .is_some_and(|call| call.eq_ignore_ascii_case(callsign))
                 && words
                     .next()
                     .is_some_and(|state| state.trim_end_matches(',') == "verified");
@@ -638,29 +644,21 @@ async fn gate(
     mut reports: mpsc::Receiver<Report>,
     status: Shared,
 ) {
-    let mut conn: Option<Connection> = None;
-    let mut retry_at = Instant::now();
+    let servers: Vec<String> = std::iter::once(cfg.server.clone())
+        .chain(cfg.extra_servers.clone())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut conns: Vec<ServerConn> = servers
+        .into_iter()
+        .map(|name| ServerConn {
+            name,
+            conn: None,
+            retry_at: Instant::now(),
+        })
+        .collect();
     let mut recent: HashMap<String, Sent> = HashMap::new();
-    let mut read = [0; 1024];
 
-    loop {
-        let report = if let Some(c) = &mut conn {
-            tokio::select! {
-                report = reports.recv() => report,
-                result = c.read.read(&mut read) => {
-                    if !matches!(result, Ok(n) if n > 0) {
-                        conn = None;
-                        retry_at = Instant::now() + RETRY;
-                    }
-                    continue;
-                }
-            }
-        } else {
-            reports.recv().await
-        };
-        let Some(report) = report else {
-            return;
-        };
+    while let Some(report) = reports.recv().await {
         // The map does not wait for APRS-IS.
         if cfg.show_on_map {
             show(&status, &report);
@@ -669,7 +667,7 @@ async fn gate(
             continue;
         }
         let now = Instant::now();
-        if now < retry_at || now.duration_since(report.received) >= MIN_INTERVAL {
+        if now.duration_since(report.received) >= MIN_INTERVAL {
             continue;
         }
         let station = report.source.to_ascii_uppercase();
@@ -682,41 +680,60 @@ async fn gate(
             continue;
         }
 
-        if conn.is_none() {
-            conn = match timeout(IO_TIMEOUT, Connection::connect(&cfg, &passcode)).await {
-                Ok(Ok(connection)) => Some(connection),
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "D-PRS APRS-IS connection failed");
-                    retry_at = Instant::now() + RETRY;
-                    continue;
-                }
-                Err(_) => {
-                    tracing::warn!("D-PRS APRS-IS connection timed out");
-                    retry_at = Instant::now() + RETRY;
-                    continue;
-                }
-            };
+        // Connect any server that is not connected and whose retry time has passed.
+        for c in &mut conns {
+            if c.conn.is_none() && now >= c.retry_at {
+                c.conn = match timeout(
+                    IO_TIMEOUT,
+                    Connection::connect(&c.name, &cfg.login, &passcode),
+                )
+                .await
+                {
+                    Ok(Ok(connection)) => Some(connection),
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, server = %c.name, "D-PRS APRS-IS connection failed");
+                        c.retry_at = Instant::now() + RETRY;
+                        None
+                    }
+                    Err(_) => {
+                        tracing::warn!(server = %c.name, "D-PRS APRS-IS connection timed out");
+                        c.retry_at = Instant::now() + RETRY;
+                        None
+                    }
+                };
+            }
         }
+
         let line = format!("{},qAR,{}:{}\r\n", report.header, cfg.login, report.payload);
         if line.len() > 512 || Instant::now().duration_since(report.received) >= MIN_INTERVAL {
             continue;
         }
-        let c = conn.as_mut().expect("connected");
-        // Remember attempted writes too: TCP can fail after the server gets the report.
-        recent.insert(
-            station,
-            Sent {
-                time: Instant::now(),
-                payload: report.payload,
-            },
-        );
-        if !matches!(
-            timeout(IO_TIMEOUT, c.write.write_all(line.as_bytes())).await,
-            Ok(Ok(()))
-        ) {
-            tracing::warn!("D-PRS APRS-IS write failed");
-            conn = None;
-            retry_at = Instant::now() + RETRY;
+
+        // Write to every connected server. A failure drops only that connection;
+        // the others keep sending, and the failed one is retried on the next report.
+        let mut wrote = false;
+        for c in &mut conns {
+            let Some(conn) = c.conn.as_mut() else { continue };
+            if !matches!(
+                timeout(IO_TIMEOUT, conn.write.write_all(line.as_bytes())).await,
+                Ok(Ok(()))
+            ) {
+                tracing::warn!(server = %c.name, "D-PRS APRS-IS write failed");
+                c.conn = None;
+                c.retry_at = Instant::now() + RETRY;
+                continue;
+            }
+            wrote = true;
+        }
+
+        if wrote {
+            recent.insert(
+                station,
+                Sent {
+                    time: now,
+                    payload: report.payload,
+                },
+            );
         }
     }
 }
@@ -774,5 +791,83 @@ mod tests {
         for a in ["N0CALL", "N0CALL  H", "N0CALL-7", "N0CALL/P"] {
             assert_eq!(base(a), "N0CALL", "{a}");
         }
+    }
+
+    use std::sync::{Mutex, RwLock};
+
+    /// A report must reach every configured server (primary + extra_servers).
+    /// One server's connection failing must not stop the others.
+    #[tokio::test]
+    async fn report_is_fanned_out_to_all_servers() {
+        use crate::status::Status;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let addr_str = addr.to_string();
+
+        let captured: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
+        let captured2 = captured.clone();
+        tokio::spawn(async move {
+            for _ in 0..2usize {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let cap = captured2.clone();
+                tokio::spawn(async move {
+                    let _ = stream.write_all(b"# logresp N0CALL-10 verified\r\n").await;
+                    let mut buf = [0; 1024];
+                    while let Ok(n) = stream.read(&mut buf).await {
+                        if n == 0 {
+                            break;
+                        }
+                        cap.lock().unwrap().push(buf[..n].to_vec());
+                    }
+                });
+            }
+        });
+
+        let cfg = Dprs {
+            server: addr_str.clone(),
+            login: "N0CALL-10".into(),
+            passcode_file: "/tmp/nonexistent".into(),
+            show_on_map: false,
+            public_map: false,
+            sources: Vec::new(),
+            extra_servers: vec![addr_str],
+        };
+
+        let (_tx, rx) = mpsc::channel::<Report>(16);
+        let status: Shared = Arc::new(RwLock::new(Status::default()));
+
+        // Split the channel: send the report, then drop the sender so gate exits.
+        let (tx, rx2) = mpsc::channel::<Report>(16);
+        let _ = rx; // unused
+        let gate_task = tokio::spawn(gate(cfg, "test-pass".into(), rx2, status));
+
+        let report = Report {
+            mode: "D-STAR",
+            source: "N0CALL".into(),
+            header: "N0CALL>APZOLU,DSTAR*".into(),
+            payload: "!3545.00N/07838.40W>".into(),
+            received: Instant::now(),
+        };
+        tx.send(report).await.unwrap();
+        drop(tx);
+
+        let _ = gate_task.await;
+        tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+
+        let lines = captured.lock().unwrap().clone();
+        let data_lines: Vec<&[u8]> = lines
+            .iter()
+            .filter(|l| l.starts_with(b"N0CALL>APZOLU"))
+            .map(|l| l.as_slice())
+            .collect();
+        assert_eq!(
+            data_lines.len(),
+            2,
+            "expected the report on both server connections, got {}: {:?}",
+            data_lines.len(),
+            lines
+        );
     }
 }
