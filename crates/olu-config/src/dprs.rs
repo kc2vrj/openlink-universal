@@ -20,6 +20,10 @@ pub struct Dprs {
     /// Show the map's stations to guests too (with api.public_dashboard), not only to logged-in users.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub public_map: bool,
+    /// Additional APRS-IS servers (host:port) to forward each position to, alongside `server`.
+    /// Every server shares the same `login` and `passcode_file`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_servers: Vec<String>,
     #[serde(rename = "source")]
     pub sources: Vec<DprsSource>,
 }
@@ -110,6 +114,18 @@ impl Dprs {
         }
         if self.sends() && !valid_server {
             return Err(invalid("server must be host:port"));
+        }
+        for extra in &self.extra_servers {
+            let ok = extra.rsplit_once(':').is_some_and(|(host, port)| {
+                !host.is_empty()
+                    && host
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+                    && port.parse::<u16>().is_ok_and(|p| p != 0)
+            });
+            if !ok {
+                return Err(invalid(format!("extra server {extra} must be host:port")));
+            }
         }
         if self.sends() && (!valid_address(&self.login) || self.passcode_file.is_empty()) {
             return Err(invalid("set a valid APRS-IS login and passcode_file"));
@@ -206,5 +222,107 @@ impl Dprs {
             return Err(invalid("passcode_file must contain an APRS-IS passcode"));
         }
         Ok(passcode.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_system() -> System {
+        System {
+            name: "M17-REFL".into(),
+            enabled: true,
+            mode: Mode::M17Reflector {
+                callsign: "M17-REFL".into(),
+                modules: "A".into(),
+                max_clients: 16,
+            },
+            secret: Default::default(),
+            listen: String::new(),
+            group_hangtime_secs: 0,
+            unit: false,
+            acl: None,
+            allow: Vec::new(),
+            deny: Vec::new(),
+            max_pps_per_source: None,
+        }
+    }
+
+    fn valid_source() -> DprsSource {
+        DprsSource {
+            system: "M17-REFL".into(),
+            modules: "A".into(),
+            address: None,
+            peer: "*".into(),
+            stations: vec!["N0CALL".into()],
+        }
+    }
+
+    fn valid_dprs() -> Dprs {
+        Dprs {
+            server: "rotate.aprs2.net:14580".into(),
+            login: "N0CALL-10".into(),
+            passcode_file: "/tmp/olu-aprs-is.pass".into(),
+            show_on_map: false,
+            public_map: false,
+            sources: vec![valid_source()],
+            extra_servers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn extra_servers_round_trip() {
+        let mut d = valid_dprs();
+        d.extra_servers = vec!["aprs.fi:14580".into(), "noam.aprs2.net:14580".into()];
+        let s = toml::to_string(&d).unwrap();
+        let d2: Dprs = toml::from_str(&s).unwrap();
+        assert_eq!(
+            d2.extra_servers,
+            vec!["aprs.fi:14580", "noam.aprs2.net:14580"]
+        );
+    }
+
+    #[test]
+    fn extra_servers_empty_by_default() {
+        let d: Dprs = toml::from_str(
+            r#"server = "rotate.aprs2.net:14580"
+login = "N0CALL-10"
+passcode_file = "/tmp/p"
+
+[[source]]
+system = "DMR-MASTER"
+stations = ["N0CALL"]"#,
+        )
+        .unwrap();
+        assert!(d.extra_servers.is_empty());
+    }
+
+    #[test]
+    fn extra_servers_validate_accepts_good() {
+        let mut d = valid_dprs();
+        d.extra_servers = vec!["aprs.fi:14580".into()];
+        assert!(d.validate(&[valid_system()], false).is_ok());
+    }
+
+    #[test]
+    fn extra_servers_validate_rejects_bad_port() {
+        let mut d = valid_dprs();
+        d.extra_servers = vec!["aprs.fi:0".into()];
+        assert!(d.validate(&[valid_system()], false).is_err());
+    }
+
+    #[test]
+    fn extra_servers_validate_rejects_not_host_port() {
+        let mut d = valid_dprs();
+        d.extra_servers = vec!["notaport".into()];
+        assert!(d.validate(&[valid_system()], false).is_err());
+    }
+
+    #[test]
+    fn extra_servers_validate_rejects_empty() {
+        let mut d = valid_dprs();
+        d.extra_servers = vec!["".into()];
+        assert!(d.validate(&[valid_system()], false).is_err());
     }
 }
