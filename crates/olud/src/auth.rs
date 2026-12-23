@@ -309,6 +309,15 @@ impl Auth {
 
     /// Check a password. Blocking (Argon2 takes tens of milliseconds): call from a blocking task.
     pub fn login(&self, name: &str, password: &str, ip: IpAddr) -> Result<(String, Principal), LoginError> {
+        let user = self.verify_login(name, password, ip)?;
+        let data = self.data.read().expect("users");
+        let current = data.users.iter().find(|u| u.name == name && u.hash == user.hash)
+            .ok_or(LoginError::Bad)?;
+        let token = self.new_session(name);
+        Ok((token, Principal { name: current.name.clone(), role: current.role, via: "session" }))
+    }
+
+    fn verify_login(&self, name: &str, password: &str, ip: IpAddr) -> Result<User, LoginError> {
         {
             let mut f = self.failures.lock().expect("failures");
             f.retain(|_, (_, t)| t.elapsed() < FAIL_WINDOW);
@@ -350,8 +359,7 @@ impl Auth {
             return Err(LoginError::Bad);
         };
         self.failures.lock().expect("failures").remove(&ip);
-        let token = self.new_session(&user.name);
-        Ok((token, Principal { name: user.name, role: user.role, via: "session" }))
+        Ok(user)
     }
 
     fn new_session(&self, name: &str) -> String {
@@ -374,6 +382,14 @@ impl Auth {
     /// demoted or deleted user loses access at once. A session in use is renewed once less than
     /// half its time is left, so it ends `session_hours` after the last use, not after login.
     pub fn principal(&self, token: &str) -> Option<Principal> {
+        self.lookup_principal(token, true)
+    }
+
+    pub(crate) fn active_principal(&self, token: &str) -> Option<Principal> {
+        self.lookup_principal(token, false)
+    }
+
+    fn lookup_principal(&self, token: &str, renew: bool) -> Option<Principal> {
         let h = sha(token);
         let user = {
             let mut s = self.sessions.lock().expect("sessions");
@@ -381,7 +397,7 @@ impl Auth {
             let ttl = self.ttl.as_secs();
             let mut renewed = false;
             let user = s.get_mut(&h).filter(|v| v.live()).map(|v| {
-                if v.expires_unix.saturating_sub(now) < ttl / 2 {
+                if renew && v.expires_unix.saturating_sub(now) < ttl / 2 {
                     v.expires_unix = now + ttl;
                     renewed = true;
                 }
@@ -438,6 +454,25 @@ impl Auth {
         })
     }
 
+    pub(crate) fn change_password(&self, name: &str, old: &str, new: &str, ip: IpAddr) -> Result<()> {
+        let verified = self.verify_login(name, old, ip).map_err(|_| anyhow!("the current password is wrong"))?;
+        let hash = hash_password(new)?;
+        self.change(|d| {
+            let user = d.users.iter_mut().find(|u| u.name == name && u.hash == verified.hash)
+                .ok_or_else(|| anyhow!("the current password has changed"))?;
+            user.hash = hash;
+            Ok(())
+        })?;
+        self.revoke_sessions(name);
+        Ok(())
+    }
+
+    fn revoke_sessions(&self, name: &str) {
+        let mut sessions = self.sessions.lock().expect("sessions");
+        sessions.retain(|_, session| session.user != name);
+        self.save_sessions(sessions);
+    }
+
     /// Blocking when a password is given.
     pub fn update_user(&self, name: &str, role: Option<Role>, password: Option<&str>) -> Result<()> {
         let hash = password.map(hash_password).transpose()?;
@@ -457,9 +492,7 @@ impl Auth {
         })?;
         if password.is_some() {
             // A new password ends the user's other sessions.
-            let mut s = self.sessions.lock().expect("sessions");
-            s.retain(|_, s| s.user != name);
-            self.save_sessions(s);
+            self.revoke_sessions(name);
         }
         Ok(())
     }
@@ -473,9 +506,7 @@ impl Auth {
             d.users.retain(|u| u.name != name);
             Ok(())
         })?;
-        let mut s = self.sessions.lock().expect("sessions");
-        s.retain(|_, s| s.user != name);
-        self.save_sessions(s);
+        self.revoke_sessions(name);
         Ok(())
     }
 

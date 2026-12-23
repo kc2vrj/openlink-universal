@@ -23,6 +23,7 @@ listen = "127.0.0.1:8080"      # API and web UI. Any other address needs users_f
 # users_file = "/etc/olu/users.toml"   # enables logins and changes; add users with
 #                                      #   olud user add NAME --role admin --config THIS_FILE
 # audit_file = "/var/lib/olu/audit.log"
+# keys_file = "/var/lib/olu/keys.env"   # dedicated store for the admin Keys page
 # tls_cert = "/etc/olu/tls/cert.pem"   # serve HTTPS
 # tls_key = "/etc/olu/tls/key.pem"
 # public_dashboard = false             # the Dashboard and Routing pages without logging in

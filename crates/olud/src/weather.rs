@@ -606,11 +606,16 @@ pub struct Settings {
     pub gap: Duration,
 }
 
+/// ureq's string reader enforces a 10 MiB response limit before JSON parsing.
+fn bounded_json(response: ureq::Response) -> anyhow::Result<Value> {
+    Ok(serde_json::from_str(&response.into_string()?)?)
+}
+
 fn fetch(api: &str, zones: &[String]) -> anyhow::Result<Vec<Alert>> {
     let url = format!("{}/alerts/active?zone={}", api.trim_end_matches('/'), zones.join(","));
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent(USER_AGENT).build();
-    let v: Value = agent.get(&url).set("Accept", "application/geo+json").call().map_err(|e| anyhow::anyhow!("{url}: {e}"))?.into_json()?;
-    Ok(parse_alerts(&v))
+    let response = agent.get(&url).set("Accept", "application/geo+json").call().map_err(|e| anyhow::anyhow!("{url}: {e}"))?;
+    Ok(parse_alerts(&bounded_json(response)?))
 }
 
 /// A place found for "City, ST", with the NWS zones alerts for it are issued under.
@@ -646,27 +651,27 @@ pub fn lookup(api: &str, geocoder: &str, query: &str) -> anyhow::Result<Vec<Plac
     }
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(USER_AGENT).build();
     let url = format!("{}/search", geocoder.trim_end_matches('/'));
-    let found: Value = agent
+    let found = agent
         .get(&url)
         .query("q", query)
         .query("format", "jsonv2")
         .query("countrycodes", "us")
         .query("limit", &LOOKUP_MAX.to_string())
         .call()
-        .map_err(|e| anyhow::anyhow!("place search: {e}"))?
-        .into_json()?;
+        .map_err(|e| anyhow::anyhow!("place search: {e}"))?;
+    let found = bounded_json(found)?;
     let mut out: Vec<Place> = vec![];
     for (name, lat, lon) in parse_places(&found) {
         let url = format!("{}/points/{lat:.4},{lon:.4}", api.trim_end_matches('/'));
         let Ok(r) = agent.get(&url).set("Accept", "application/geo+json").call() else { continue };
-        let Some(mut p) = parse_point(&r.into_json()?) else { continue };
+        let Some(mut p) = parse_point(&bounded_json(r)?) else { continue };
         if out.iter().any(|o| o.county_zone == p.county_zone && o.forecast_zone == p.forecast_zone) {
             continue;
         }
         p.place = name;
         let zone_name = |kind: &str, id: &str| -> Option<String> {
-            let v: Value = agent.get(&format!("{}/zones/{kind}/{id}", api.trim_end_matches('/'))).set("Accept", "application/geo+json").call().ok()?.into_json().ok()?;
-            v["properties"]["name"].as_str().map(str::to_string)
+            let response = agent.get(&format!("{}/zones/{kind}/{id}", api.trim_end_matches('/'))).set("Accept", "application/geo+json").call().ok()?;
+            bounded_json(response).ok()?["properties"]["name"].as_str().map(str::to_string)
         };
         p.county = zone_name("county", &p.county_zone).unwrap_or_default();
         p.forecast = zone_name("forecast", &p.forecast_zone).unwrap_or_default();
@@ -875,6 +880,17 @@ pub(crate) async fn task(name: String, mut engine: Engine, set: Settings, regist
 
 #[cfg(test)]
 mod lookup_tests {
+    #[test]
+    fn weather_json_limits_response_size() {
+        let accepted = ureq::Response::new(200, "OK", r#"{"name":"Example"}"#).unwrap();
+        assert_eq!(super::bounded_json(accepted).unwrap()["name"], "Example");
+
+        let large = format!(r#"{{"name":"{}"}}"#, "x".repeat(10 * 1024 * 1024));
+        let response = ureq::Response::new(200, "OK", &large).unwrap();
+        let error = super::bounded_json(response).unwrap_err();
+        assert!(error.to_string().contains("response too big"));
+    }
+
     use super::*;
     use serde_json::json;
 

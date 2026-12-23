@@ -262,8 +262,6 @@ pub async fn front(State(g): State<Arc<HttpGuard>>, mut req: Request, next: Next
         let mut r = (StatusCode::TOO_MANY_REQUESTS, axum::Json(serde_json::json!({ "error": "too many requests: slow down" }))).into_response();
         r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
         r
-    } else if req.headers().contains_key(header::UPGRADE) {
-        next.run(req).await
     } else {
         match tokio::time::timeout(REQUEST_TIMEOUT, next.run(req)).await {
             Ok(r) => r,

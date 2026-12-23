@@ -8,26 +8,42 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
       - name: Privacy scrub check
+        shell: bash
+        env:
+          PRIVACY_DENY_LIST: ${{ secrets.PRIVACY_DENY_LIST }}
         run: |
-          if [ -n "${PRIVACY_DENY_LIST}" ]; then
-            echo "${PRIVACY_DENY_LIST}" | tr ';' '\n' | while IFS= read -r pattern; do
-              if grep -rn "${pattern}" --include="*.rs" --include="*.md" --include="*.toml" --include="*.json" . ; then
-                echo "::error::Privacy scrub failed: found '${pattern}' in repository"
-                exit 1
-              fi
-            done
-          else
-            echo "PRIVACY_DENY_LIST secret not set, skipping privacy scrub check"
+          if [ -z "${PRIVACY_DENY_LIST}" ]; then
+            echo "Privacy scrub skipped because PRIVACY_DENY_LIST is unavailable"
+            exit 0
           fi
+          while IFS= read -r pattern; do
+            [ -n "$pattern" ] || continue
+            if git grep -q -I -F -e "$pattern" -- '*.rs' '*.md' '*.toml' '*.json'; then
+              echo "::error::Privacy scrub found a forbidden value in tracked source"
+              exit 1
+            else
+              status=$?
+              if [ "$status" -ne 1 ]; then
+                exit "$status"
+              fi
+            fi
+          done < <(printf '%s\n' "$PRIVACY_DENY_LIST" | tr ';' '\n')
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit
   msrv:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.85
-      - run: cargo check --workspace
+      - run: cargo check --locked --workspace
   debian-package:
     runs-on: ubuntu-latest
     container: rust:bookworm
