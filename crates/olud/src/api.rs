@@ -30,6 +30,17 @@ type St = Arc<Daemon>;
 
 pub const COOKIE: &str = "olu_session";
 
+// Keep the permit in the blocking job even if the request times out or disconnects.
+static PASSWORD_CHECKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+async fn password_slot() -> R<tokio::sync::SemaphorePermit<'static>> {
+    tokio::time::timeout(Duration::from_secs(5), PASSWORD_CHECKS.acquire())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| err(StatusCode::SERVICE_UNAVAILABLE, "too many password checks: try again"))
+}
+
 /// The running HTTP(S) server.
 pub struct Server {
     pub addr: SocketAddr,
@@ -140,6 +151,27 @@ pub const PATHS: &[&str] = &[
     "/api/v1/weather/{system}/test-call",
     "/api/v1/keys",
     "/api/v1/keys/{name}",
+    "/api/v1/systems/{name}/rename",
+    "/api/v1/openbridge",
+    "/api/v1/openbridge/{name}",
+    "/api/v1/ipsc",
+    "/api/v1/ipsc/{name}",
+    "/api/v1/reflectors",
+    "/api/v1/reflectors/{name}",
+    "/api/v1/allstar",
+    "/api/v1/allstar/{name}",
+    "/api/v1/allstar/{name}/link",
+    "/api/v1/allstar/{name}/link/{node}",
+    "/api/v1/allstar/{name}/keep/{node}",
+    "/api/v1/talkgroups",
+    "/api/v1/talkgroups/{name}",
+    "/api/v1/dstar/links",
+    "/api/v1/dstar/links/{name}",
+    "/api/v1/dstar/reflectors",
+    "/api/v1/announcements",
+    "/api/v1/announcements/preview",
+    "/api/v1/announcements/{id}",
+    "/api/v1/announcements/{id}/play",
     "/metrics",
 ];
 
@@ -396,16 +428,13 @@ async fn login(State(d): State<St>, ConnectInfo(ci): ConnectInfo<SocketAddr>, Ex
     if q.user.len() > 128 || q.password.len() > 1024 {
         return Err(err(StatusCode::BAD_REQUEST, "user or password too long"));
     }
-    // Each check takes Argon2's memory (about 19 MiB) and tens of milliseconds of CPU: a few at
-    // a time, so a login flood cannot exhaust either.
-    static CHECKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-    let Ok(Ok(slot)) = tokio::time::timeout(Duration::from_secs(5), CHECKS.acquire()).await else {
-        return Err(err(StatusCode::SERVICE_UNAVAILABLE, "too many logins at once: try again"));
-    };
+    let slot = password_slot().await?;
     let d2 = d.clone();
     let (user, pw, ip) = (q.user.clone(), q.password, olu_core::net::canonical(ci.ip()));
-    let r = tokio::task::spawn_blocking(move || d2.auth.login(&user, &pw, ip)).await.map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    drop(slot);
+    let r = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        d2.auth.login(&user, &pw, ip)
+    }).await.map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     match r {
         Ok((token, p)) => {
             d.audit.record(&p.name, &client(&ci), "login", "", true, "");
@@ -428,13 +457,17 @@ async fn login(State(d): State<St>, ConnectInfo(ci): ConnectInfo<SocketAddr>, Ex
     }
 }
 
-async fn logout(State(d): State<St>, Extension(Https(tls)): Extension<Https>, h: HeaderMap) -> Response {
-    if let Some((t, _)) = bearer(&h) {
+async fn logout(State(d): State<St>, Extension(Https(tls)): Extension<Https>, h: HeaderMap) -> R<Response> {
+    let credential = bearer(&h);
+    if !matches!(credential, Some((_, false))) && h.get("x-olu-csrf").and_then(|v| v.to_str().ok()) != Some("1") {
+        return Err(err(StatusCode::FORBIDDEN, "missing X-OLU-CSRF header"));
+    }
+    if let Some((t, _)) = credential {
         d.auth.logout(&t);
     }
     let mut r = Json(json!({ "ok": true })).into_response();
     r.headers_mut().insert(header::SET_COOKIE, session_cookie("", 0, tls));
-    r
+    Ok(r)
 }
 
 fn setup_transport(d: &Daemon, ci: SocketAddr, tls: bool) -> bool {
@@ -498,11 +531,16 @@ async fn change_password(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): Con
     if p.via != "session" {
         return Err(err(StatusCode::FORBIDDEN, "log in as the user to change its password"));
     }
+    if q.old.len() > 1024 || q.new.len() > 1024 {
+        return Err(err(StatusCode::BAD_REQUEST, "password too long"));
+    }
+    let slot = password_slot().await?;
     let d2 = d.clone();
     let name = p.name.clone();
-    let r = tokio::task::spawn_blocking(move || -> std::result::Result<(), String> {
-        d2.auth.login(&name, &q.old, ci.ip()).map_err(|_| "the current password is wrong".to_string())?;
-        d2.auth.update_user(&name, None, Some(&q.new)).map_err(|e| e.to_string())
+    let ip = olu_core::net::canonical(ci.ip());
+    let r = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        d2.auth.change_password(&name, &q.old, &q.new, ip).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -551,10 +589,11 @@ fn find_table<'a>(doc: &'a mut toml_edit::DocumentMut, kind: &str, name: &str) -
 async fn set_enabled(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Path(name): Path<String>, Json(q): Json<EnabledReq>) -> R {
     let p = need(&d, &h, Role::Operator, true)?;
     let n = name.clone();
+    let enabled = q.enabled;
     let r = d
-        .edit(|doc| {
+        .edit(move |doc| {
             let t = find_table(doc, "system", &n).ok_or_else(|| format!("no system {n}"))?;
-            t["enabled"] = toml_edit::value(q.enabled);
+            t["enabled"] = toml_edit::value(enabled);
             Ok(())
         })
         .await;
@@ -690,14 +729,20 @@ struct EventsQ {
     token: Option<String>,
 }
 
-async fn events(State(d): State<St>, Extension(g): Extension<Arc<HttpGuard>>, ConnectInfo(ci): ConnectInfo<SocketAddr>, mut h: HeaderMap, Query(q): Query<EventsQ>, ws: WebSocketUpgrade) -> R<Response> {
+async fn events(State(d): State<St>, Extension(g): Extension<Arc<HttpGuard>>, ConnectInfo(ci): ConnectInfo<SocketAddr>, Extension(Https(tls)): Extension<Https>, mut h: HeaderMap, Query(q): Query<EventsQ>, ws: WebSocketUpgrade) -> R<Response> {
     // Browsers cannot set headers on a WebSocket: the cookie (same origin only) or ?token=.
     if let Some(t) = q.token {
         h.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {t}")).map_err(|_| err(StatusCode::BAD_REQUEST, "bad token"))?);
     }
-    if let (Some(o), Some(host)) = (h.get(header::ORIGIN).and_then(|v| v.to_str().ok()), h.get(header::HOST).and_then(|v| v.to_str().ok())) {
-        let o_host = o.split("://").nth(1).unwrap_or(o);
-        if o_host != host {
+    if let Some(origin) = h.get(header::ORIGIN) {
+        let scheme = if tls { "https" } else { "http" };
+        let host = h.get(header::HOST).and_then(|v| v.to_str().ok());
+        let same_origin = origin.to_str().ok().zip(host).is_some_and(|(origin, host)| {
+            origin.split_once("://").is_some_and(|(s, authority)| {
+                s.eq_ignore_ascii_case(scheme) && authority.eq_ignore_ascii_case(host)
+            })
+        });
+        if !same_origin {
             return Err(err(StatusCode::FORBIDDEN, "cross-origin WebSocket refused"));
         }
     }
@@ -729,7 +774,12 @@ async fn event_stream(d: St, p: Option<Principal>, token: Option<String>, mut ws
     loop {
         let msg = tokio::select! {
             e = bus.recv() => match e {
-                Ok(e) if e.kind == "audit" && p.role < Role::Admin => continue,
+                Ok(e) if e.kind == "audit" => {
+                    if p.role < Role::Admin || token.as_deref().and_then(|t| d.auth.active_principal(t)).as_ref() != Some(&p) {
+                        continue;
+                    }
+                    serde_json::to_string(&*e).unwrap_or_default()
+                }
                 Ok(e) if guest && !matches!(e.kind, "call_start" | "call_end" | "config") => continue,
                 Ok(e) if guest && e.kind == "config" => json!({ "kind": "config", "data": null }).to_string(),
                 Ok(e) if guest => {
@@ -754,7 +804,7 @@ async fn event_stream(d: St, p: Option<Principal>, token: Option<String>, mut ws
                     let _ = ws.send(Message::Close(None)).await;
                     return;
                 }
-                if !guest && d.auth.enabled() && token.as_deref().and_then(|t| d.auth.principal(t)).is_none() {
+                if !guest && d.auth.enabled() && token.as_deref().and_then(|t| d.auth.active_principal(t)).as_ref() != Some(&p) {
                     let _ = ws.send(Message::Close(None)).await;
                     return;
                 }
@@ -2239,141 +2289,188 @@ async fn weather_test_call(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): C
     ], Body::from_stream(stream)).into_response())
 }
 
-/// The secrets file that holds all project keys, outside the repo.
-const KEYS_FILE: &str = "/root/.secrets/olu.env";
-
-/// One key's entry in the secrets file: NAME=value.
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
-struct KeyEntry {
-    name: String,
-    value: String,
-}
-
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Deserialize)]
 struct KeyReq {
     name: String,
     value: String,
 }
 
-/// Reads the secrets file into a vec of (name, value) pairs.
-fn read_keys() -> Vec<KeyEntry> {
-    let Ok(data) = std::fs::read_to_string(KEYS_FILE) else {
-        return Vec::new();
-    };
-    data.lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .filter_map(|l| {
-            let (name, value) = l.split_once('=')?;
-            Some(KeyEntry {
-                name: name.trim().to_string(),
-                value: value.trim().to_string(),
-            })
-        })
-        .collect()
+#[derive(Deserialize)]
+struct KeyValue {
+    value: String,
 }
 
-/// Writes the full list of keys back to the secrets file, atomically, mode 0600.
-fn write_keys(keys: &[KeyEntry]) -> Result<(), ApiError> {
-    let mut out = String::new();
-    for k in keys {
-        out.push_str(&format!("{}={}\n", k.name, k.value));
+/// Keys the project needs, with fixed names and descriptions.
+/// These are listed on the Keys page so the admin only enters values,
+/// never invents names. Custom keys can still be added via POST /keys.
+const KNOWN_KEYS: &[(&str, &str)] = &[
+    ("OLU_APRS_PASSCODE", "APRS-IS passcode for D-PRS position forwarding (global.dprs.passcode_file)"),
+    ("OLU_APRSFI_KEY", "aprs.fi API key for station lookups"),
+];
+
+const KEYS_MAX_BYTES: usize = 1024 * 1024;
+
+fn key_entry(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim_start();
+    if line.starts_with('#') {
+        return None;
     }
-    let path = std::path::Path::new(KEYS_FILE);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let (name, value) = line.split_once('=')?;
+    Some((name.trim(), value.trim_end_matches(['\r', '\n'])))
+}
+
+fn key_store_error(e: impl std::fmt::Display) -> ApiError {
+    tracing::error!(error = %e, "key store operation failed");
+    err(StatusCode::INTERNAL_SERVER_ERROR, "key store unavailable")
+}
+
+fn with_key_store<T>(d: &Daemon, f: impl FnOnce(&std::path::Path, String) -> R<T>) -> R<T> {
+    use std::io::Read;
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let path = d.api_at_start.keys_file.as_deref().map(std::path::Path::new)
+        .ok_or_else(|| err(StatusCode::SERVICE_UNAVAILABLE, "set api.keys_file to enable the Keys page"))?;
+    crate::control::blocking_io(|| {
+        let _guard = LOCK.lock().expect("key store lock");
+        let data = match std::fs::symlink_metadata(path) {
+            Ok(metadata) => {
+                if !metadata.is_file() || metadata.len() > KEYS_MAX_BYTES as u64 {
+                    return Err(key_store_error("expected a regular file of at most 1 MiB"));
+                }
+                let mut text = String::new();
+                std::fs::File::open(path).map_err(key_store_error)?
+                    .take(KEYS_MAX_BYTES as u64 + 1)
+                    .read_to_string(&mut text).map_err(key_store_error)?;
+                if text.len() > KEYS_MAX_BYTES {
+                    return Err(key_store_error("key store exceeds 1 MiB"));
+                }
+                text
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(key_store_error(e)),
+        };
+        f(path, data)
+    })
+}
+
+fn save_keys(path: &std::path::Path, text: &str) -> R<()> {
+    if text.len() > KEYS_MAX_BYTES {
+        return Err(err(StatusCode::CONFLICT, "key store is full"));
     }
-    crate::control::write_atomic(path, out.as_bytes(), true).map_err(|e| {
-        err(StatusCode::INTERNAL_SERVER_ERROR, format!("saving keys: {e}"))
-    })?;
+    crate::control::write_atomic(path, text.as_bytes(), true).map_err(key_store_error)
+}
+
+fn validate_key_value(value: &str) -> R<()> {
+    if value.len() > 512 || value.chars().any(char::is_control) {
+        return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "key value: one line of at most 512 bytes"));
+    }
     Ok(())
 }
 
-async fn keys_list(
-    State(d): State<St>,
-    h: HeaderMap,
-    ConnectInfo(ci): ConnectInfo<SocketAddr>,
-) -> R {
-    let p = need(&d, &h, Role::Admin, false)?;
-    let keys = read_keys();
-    let v: Vec<Value> = keys
-        .into_iter()
-        .map(|k| {
-            json!({
-                "name": k.name,
-                "source": "file",
-                "set": !k.value.is_empty(),
-            })
-        })
-        .collect();
-    d.audit.record(&p.name, &client(&ci), "list keys", "", true, "");
-    Ok(Json(json!({ "keys": v })))
+/// Change a single entry while keeping comments, other lines and the file's line endings.
+fn edit_key(d: &Daemon, name: &str, value: Option<&str>) -> R<()> {
+    with_key_store(d, |path, data| {
+        let mut updated = String::with_capacity(data.len());
+        let mut found = false;
+        for line in data.split_inclusive('\n') {
+            match key_entry(line) {
+                Some((key, _)) if key.eq_ignore_ascii_case(name) => {
+                    if found {
+                        return Err(err(StatusCode::CONFLICT, "duplicate key names in key store"));
+                    }
+                    found = true;
+                    if let Some(value) = value {
+                        let content = line.trim_end_matches(['\r', '\n']);
+                        updated.push_str(&format!("{key}={value}{}", &line[content.len()..]));
+                    }
+                }
+                _ => updated.push_str(line),
+            }
+        }
+        if !found {
+            return Err(err(StatusCode::NOT_FOUND, format!("no key {name}")));
+        }
+        save_keys(path, &updated)
+    })
 }
 
-async fn keys_add(
-    State(d): State<St>,
-    h: HeaderMap,
-    ConnectInfo(ci): ConnectInfo<SocketAddr>,
-    Json(q): Json<KeyReq>,
-) -> R {
+async fn keys_list(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>) -> R {
+    let p = need(&d, &h, Role::Admin, false)?;
+    let mut keys: Vec<Value> = with_key_store(&d, |_, data| {
+        Ok(data.lines().filter_map(key_entry).map(|(name, value)| {
+            json!({ "name": name, "source": "file", "description": null, "set": !value.is_empty(), "masked": mask_key(value) })
+        }).collect::<Vec<_>>())
+    })?;
+    // Add known keys that aren't already in the store, so the page lists them too.
+    let known_names: Vec<String> = keys.iter().filter_map(|k| k.get("name").and_then(|v| v.as_str()).map(|s| s.to_lowercase())).collect();
+    for (name, desc) in KNOWN_KEYS {
+        if !known_names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            keys.push(json!({ "name": name, "source": "known", "description": desc, "set": false, "masked": null }));
+        }
+    }
+    d.audit.record(&p.name, &client(&ci), "list keys", "", true, "");
+    Ok(Json(json!({ "keys": keys })))
+}
+
+/// Mask a key value: dots except the last 4 characters. Empty → null.
+fn mask_key(value: &str) -> Option<String> {
+    if value.is_empty() {
+        return None;
+    }
+    let len = value.chars().count();
+    let show = len.min(4);
+    let dots = len.saturating_sub(show);
+    Some("•".repeat(dots) + &value.chars().rev().take(show).collect::<String>().chars().rev().collect::<String>())
+}
+
+async fn keys_add(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Json(q): Json<KeyReq>) -> R {
     let p = need(&d, &h, Role::Admin, true)?;
-    if q.name.is_empty()
-        || q.name.len() > 64
-        || !q.name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
+    if q.name.is_empty() || q.name.len() > 64 || !q.name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
         return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "key name: letters, digits, _ and -"));
     }
-    if q.value.len() > 512 || q.value.chars().any(char::is_control) {
-        return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "key value: one line of at most 512 characters"));
-    }
-    let mut keys = read_keys();
-    if keys.iter().any(|k| k.name.eq_ignore_ascii_case(&q.name)) {
-        return Err(err(StatusCode::CONFLICT, format!("key {} already exists", q.name)));
-    }
-    keys.push(KeyEntry { name: q.name.clone(), value: q.value.clone() });
-    write_keys(&keys).map_err(|e| e)?;
+    validate_key_value(&q.value)?;
+    with_key_store(&d, |path, mut data| {
+        if data.lines().filter_map(key_entry).any(|(name, _)| name.eq_ignore_ascii_case(&q.name)) {
+            return Err(err(StatusCode::CONFLICT, format!("key {} already exists", q.name)));
+        }
+        if !data.is_empty() && !data.ends_with('\n') {
+            data.push('\n');
+        }
+        data.push_str(&format!("{}={}\n", q.name, q.value));
+        save_keys(path, &data)
+    })?;
     d.audit.record(&p.name, &client(&ci), "add key", &q.name, true, "");
     Ok(Json(json!({ "ok": true, "name": q.name })))
 }
 
-async fn keys_update(
-    State(d): State<St>,
-    h: HeaderMap,
-    ConnectInfo(ci): ConnectInfo<SocketAddr>,
-    Path(name): Path<String>,
-    Json(q): Json<KeyReq>,
-) -> R {
+async fn keys_update(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Path(name): Path<String>, Json(q): Json<KeyValue>) -> R {
     let p = need(&d, &h, Role::Admin, true)?;
-    if q.value.len() > 512 || q.value.chars().any(char::is_control) {
-        return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "key value: one line of at most 512 characters"));
+    validate_key_value(&q.value)?;
+    // If the key exists, edit it in place; otherwise append it.
+    let exists = with_key_store(&d, |_, data| {
+        Ok(data.lines().filter_map(key_entry).any(|(n, _)| n.eq_ignore_ascii_case(&name)))
+    })?;
+    if exists {
+        edit_key(&d, &name, Some(&q.value))?;
+    } else {
+        with_key_store(&d, |path, mut data| {
+            if !data.is_empty() && !data.ends_with('\n') {
+                data.push('\n');
+            }
+            data.push_str(&format!("{name}={0}\n", q.value));
+            save_keys(path, &data)
+        })?;
     }
-    let mut keys = read_keys();
-    let found = keys.iter_mut().find(|k| k.name.eq_ignore_ascii_case(&name));
-    let Some(k) = found else {
-        return Err(err(StatusCode::NOT_FOUND, format!("no key {name}")));
-    };
-    k.value = q.value.clone();
-    write_keys(&keys).map_err(|e| e)?;
     d.audit.record(&p.name, &client(&ci), "update key", &name, true, "");
     Ok(Json(json!({ "ok": true, "name": name })))
 }
 
-async fn keys_delete(
-    State(d): State<St>,
-    h: HeaderMap,
-    ConnectInfo(ci): ConnectInfo<SocketAddr>,
-    Path(name): Path<String>,
-) -> R {
+async fn keys_delete(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Path(name): Path<String>) -> R {
     let p = need(&d, &h, Role::Admin, true)?;
-    let mut keys = read_keys();
-    let len = keys.len();
-    keys.retain(|k| !k.name.eq_ignore_ascii_case(&name));
-    if keys.len() == len {
-        return Err(err(StatusCode::NOT_FOUND, format!("no key {name}")));
-    }
-    write_keys(&keys).map_err(|e| e)?;
+    edit_key(&d, &name, None)?;
     d.audit.record(&p.name, &client(&ci), "delete key", &name, true, "");
     Ok(Json(json!({ "ok": true, "name": name })))
 }
+
 async fn item_delete(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Path((kind, name)): Path<(String, String)>) -> R {
     let p = need(&d, &h, Role::Admin, true)?;
     kind_ok(&kind)?;
@@ -2513,6 +2610,71 @@ mod tests {
             super::redact(&mut v);
             assert_eq!(v, t);
         }
+    }
+
+    #[tokio::test]
+    async fn cookie_logout_enforces_csrf_on_the_router() {
+        use super::*;
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let dir = std::env::temp_dir().join(format!("olu-router-logout-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("users.toml");
+        let cfg = olu_config::Config::from_toml(&format!("version = 1\n[api]\nusers_file = {:?}\n", path.to_str().unwrap())).unwrap();
+        let daemon = Daemon::new(cfg, String::new(), None, Default::default()).unwrap();
+        daemon.auth.add_user("user", Role::Admin, "a test password").unwrap();
+        let (token, _) = daemon.auth.login("user", "a test password", std::net::Ipv4Addr::LOCALHOST.into()).unwrap();
+        let app = router(daemon.clone(), false);
+        let request = || Request::post("/api/v1/auth/logout").header(header::COOKIE, format!("{COOKIE}={token}"));
+        let no_csrf = app.clone().oneshot(request().body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+        let no_cookie = app.clone().oneshot(Request::post("/api/v1/auth/logout").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(no_cookie.status(), StatusCode::FORBIDDEN);
+        assert!(!no_cookie.headers().contains_key(header::SET_COOKIE));
+        assert!(daemon.auth.active_principal(&token).is_some());
+        let with_csrf = app.oneshot(request().header("x-olu-csrf", "1").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(with_csrf.status(), StatusCode::OK);
+        assert!(daemon.auth.active_principal(&token).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn keys_patch_accepts_value_only_on_the_router() {
+        use super::*;
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let dir = std::env::temp_dir().join(format!("olu-router-keys-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let keys = dir.join("keys.env");
+        std::fs::write(&keys, "# dedicated file\r\nEXAMPLE=before\r\nOTHER=kept\r\n").unwrap();
+        let users = dir.join("users.toml");
+        let text = format!("version = 1\n[api]\nusers_file = {:?}\nkeys_file = {:?}\n", users.to_str().unwrap(), keys.to_str().unwrap());
+        let cfg = olu_config::Config::from_toml(&text).unwrap();
+        let daemon = Daemon::new(cfg, text, None, Default::default()).unwrap();
+        let readonly = daemon.auth.add_token("read", Role::Readonly).unwrap();
+        let admin = daemon.auth.add_token("admin", Role::Admin).unwrap();
+        let app = router(daemon, false);
+        let request = |token: &str| {
+            let mut req = Request::patch("/api/v1/keys/EXAMPLE")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"value":"after"}"#)).unwrap();
+            req.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+            req
+        };
+        let denied = app.clone().oneshot(request(&readonly)).await.unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        let updated = app.oneshot(request(&admin)).await.unwrap();
+        assert_eq!(updated.status(), StatusCode::OK);
+        assert_eq!(std::fs::read_to_string(&keys).unwrap(), "# dedicated file\r\nEXAMPLE=after\r\nOTHER=kept\r\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(keys).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
