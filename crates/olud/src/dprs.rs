@@ -230,6 +230,18 @@ fn base(address: &str) -> &str {
     address.split([' ', '-', '/', '.']).next().unwrap_or_default()
 }
 
+/// The APRS source of a YSF station as it was sent. An SSID (1-15) is kept; a name, "/P" or a
+/// letter suffix such as "-ND" is not part of an APRS address.
+fn aprs_source(sent: &str) -> &str {
+    let address = sent.split([' ', '/', '.']).next().unwrap_or_default();
+    let ssid = address.split_once('-').and_then(|(_, ssid)| ssid.parse::<u8>().ok());
+    if valid_address(address) && ssid.is_some_and(|n| (1..=15).contains(&n)) {
+        address
+    } else {
+        base(sent)
+    }
+}
+
 /// Reads the position in the link setup data of M17 streams accepted from a linked gateway.
 pub(crate) struct M17Tap {
     sources: Vec<DprsSource>,
@@ -342,7 +354,7 @@ impl YsfTap {
         if let Some(position) = self.decoder.push(frame) {
             self.reported = self
                 .out
-                .try_send(report(&station, "C4FM", &position.into()))
+                .try_send(report(aprs_source(&frame.src.text()), "C4FM", &position.into()))
                 .is_ok();
         }
     }
@@ -580,9 +592,15 @@ fn show(status: &Shared, report: &Report) {
 }
 
 struct Connection {
-    #[allow(dead_code)] // kept for potential read-based drop detection; writes currently detect drops
-    read: BufReader<OwnedReadHalf>,
+    /// Reads and discards what the server sends; it ends when the server hangs up.
+    drain: tokio::task::JoinHandle<()>,
     write: OwnedWriteHalf,
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.drain.abort();
+    }
 }
 
 struct ServerConn {
@@ -628,9 +646,15 @@ impl Connection {
                     "APRS-IS login was not verified",
                 ));
             }
-            return Ok(Self { read, write });
+            let drain = tokio::spawn(drain(read));
+            return Ok(Self { drain, write });
         }
     }
+}
+
+async fn drain(mut read: BufReader<OwnedReadHalf>) {
+    let mut discard = [0; 1024];
+    while matches!(read.read(&mut discard).await, Ok(n) if n > 0) {}
 }
 
 struct Sent {
@@ -682,6 +706,9 @@ async fn gate(
 
         // Connect any server that is not connected and whose retry time has passed.
         for c in &mut conns {
+            if c.conn.as_ref().is_some_and(|conn| conn.drain.is_finished()) {
+                c.conn = None;
+            }
             if c.conn.is_none() && now >= c.retry_at {
                 c.conn = match timeout(
                     IO_TIMEOUT,
@@ -711,9 +738,11 @@ async fn gate(
 
         // Write to every connected server. A failure drops only that connection;
         // the others keep sending, and the failed one is retried on the next report.
-        let mut wrote = false;
+        // Attempted writes count as sent: TCP can fail after the server gets the report.
+        let mut tried = false;
         for c in &mut conns {
             let Some(conn) = c.conn.as_mut() else { continue };
+            tried = true;
             if !matches!(
                 timeout(IO_TIMEOUT, conn.write.write_all(line.as_bytes())).await,
                 Ok(Ok(()))
@@ -721,12 +750,10 @@ async fn gate(
                 tracing::warn!(server = %c.name, "D-PRS APRS-IS write failed");
                 c.conn = None;
                 c.retry_at = Instant::now() + RETRY;
-                continue;
             }
-            wrote = true;
         }
 
-        if wrote {
+        if tried {
             recent.insert(
                 station,
                 Sent {
@@ -790,6 +817,62 @@ mod tests {
     fn addresses_to_callsigns() {
         for a in ["N0CALL", "N0CALL  H", "N0CALL-7", "N0CALL/P"] {
             assert_eq!(base(a), "N0CALL", "{a}");
+        }
+    }
+
+    #[test]
+    fn aprs_source_keeps_the_ssid() {
+        for (sent, source) in [
+            ("N0CALL-7", "N0CALL-7"),
+            ("N0CALL", "N0CALL"),
+            ("N0CALL-7/BOB", "N0CALL-7"),
+            ("N0CALL/P", "N0CALL"),
+            ("N0CALL  H", "N0CALL"),
+            ("N0CALL-FT3D", "N0CALL"),
+            ("N0CALL-AL", "N0CALL"),
+            ("N0CALL-16", "N0CALL"),
+        ] {
+            assert_eq!(aprs_source(sent), source, "{sent}");
+        }
+    }
+
+    /// A server that hangs up between reports must not swallow the next one.
+    #[tokio::test]
+    async fn reconnects_after_the_server_hangs_up() {
+        use crate::status::Status;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cfg = Dprs {
+            server: server.local_addr().unwrap().to_string(),
+            login: "N0CALL-10".into(),
+            passcode_file: "unused".into(),
+            show_on_map: false,
+            public_map: false,
+            sources: Vec::new(),
+            extra_servers: Vec::new(),
+        };
+        let (tx, rx) = mpsc::channel(4);
+        let status: Shared = Arc::new(RwLock::new(Status::default()));
+        tokio::spawn(gate(cfg, "1".into(), rx, status));
+        for source in ["N0AAA-7", "N0BBB"] {
+            tx.send(Report {
+                mode: "YSF",
+                source: source.into(),
+                header: format!("{source}>APZOLU,C4FM*"),
+                payload: "!3545.00N/07838.40W[".into(),
+                received: Instant::now(),
+            })
+            .await
+            .unwrap();
+            let (stream, _) = timeout(IO_TIMEOUT, server.accept()).await.expect("connects").unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            stream.write_all(b"# logresp N0CALL-10 verified, server TEST\r\n").await.unwrap();
+            line.clear();
+            stream.read_line(&mut line).await.unwrap();
+            assert_eq!(line, format!("{source}>APZOLU,C4FM*,qAR,N0CALL-10:!3545.00N/07838.40W[\r\n"));
+            drop(stream);
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
 
