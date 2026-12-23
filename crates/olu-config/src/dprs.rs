@@ -7,11 +7,12 @@ use std::net::IpAddr;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dprs {
-    /// The APRS-IS server and login. Leave all three out to only show positions on the map.
+    /// The APRS-IS server and login. Leave them out to only show positions on the map.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub server: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub login: String,
+    /// A file with the login's passcode; left out, it is worked out from the login's callsign.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub passcode_file: String,
     /// Also show the positions on the map of the Weather page, to logged-in users.
@@ -21,7 +22,7 @@ pub struct Dprs {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub public_map: bool,
     /// Additional APRS-IS servers (host:port) to forward each position to, alongside `server`.
-    /// Every server shares the same `login` and `passcode_file`.
+    /// Every server shares the same login.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_servers: Vec<String>,
     #[serde(rename = "source")]
@@ -81,6 +82,15 @@ fn invalid(message: impl Into<String>) -> ConfigError {
     ConfigError::Invalid(format!("global.dprs: {}", message.into()))
 }
 
+/// The APRS-IS passcode of a callsign (the SSID does not count).
+fn passcode(login: &str) -> u16 {
+    let call = login.split('-').next().unwrap_or_default().to_ascii_uppercase();
+    let hash = call.bytes().enumerate().fold(0x73e2, |hash, (i, b)| {
+        hash ^ if i % 2 == 0 { u16::from(b) << 8 } else { u16::from(b) }
+    });
+    hash & 0x7fff
+}
+
 impl Dprs {
     /// Whether positions go to APRS-IS, rather than only to the map.
     pub fn sends(&self) -> bool {
@@ -106,7 +116,7 @@ impl Dprs {
         });
         if !self.sends() && !self.show_on_map {
             return Err(invalid(
-                "set server, login and passcode_file to send positions to APRS-IS, or show_on_map",
+                "set server and login to send positions to APRS-IS, or show_on_map",
             ));
         }
         if self.public_map && !self.show_on_map {
@@ -127,8 +137,8 @@ impl Dprs {
                 return Err(invalid(format!("extra server {extra} must be host:port")));
             }
         }
-        if self.sends() && (!valid_address(&self.login) || self.passcode_file.is_empty()) {
-            return Err(invalid("set a valid APRS-IS login and passcode_file"));
+        if self.sends() && !valid_address(&self.login) {
+            return Err(invalid("set a valid APRS-IS login"));
         }
         if self.sources.is_empty() {
             return Err(invalid("configure at least one direct RF source"));
@@ -206,7 +216,11 @@ impl Dprs {
         Ok(())
     }
 
+    /// The login's passcode: from `passcode_file`, or worked out from its callsign.
     pub fn read_passcode(&self) -> Result<String, ConfigError> {
+        if self.passcode_file.is_empty() {
+            return Ok(passcode(&self.login).to_string());
+        }
         let mut data = String::new();
         std::fs::File::open(&self.passcode_file)
             .and_then(|f| f.take(32).read_to_string(&mut data))
@@ -269,6 +283,19 @@ mod tests {
             sources: vec![valid_source()],
             extra_servers: Vec::new(),
         }
+    }
+
+    #[test]
+    fn passcode_from_the_login() {
+        for login in ["N0CALL", "n0call", "N0CALL-10"] {
+            assert_eq!(passcode(login), 13023, "{login}");
+        }
+        let mut d = valid_dprs();
+        d.passcode_file = String::new();
+        assert!(d.validate(&[valid_system()], false).is_ok());
+        assert_eq!(d.read_passcode().unwrap(), "13023");
+        d.passcode_file = "/nonexistent/passcode".into();
+        assert!(d.read_passcode().is_err());
     }
 
     #[test]

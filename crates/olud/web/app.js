@@ -2354,6 +2354,14 @@ function pageAudit(main) {
 }
 
 // ---------- Keys ----------
+/// The APRS-IS passcode of a callsign (the SSID does not count); null if it is not a callsign.
+function aprsPasscode(login) {
+  const m = /^([A-Z0-9]{3,8})(-[A-Z0-9]{1,2})?$/.exec(login.trim().toUpperCase());
+  if (!m) return null;
+  let hash = 0x73e2;
+  [...m[1]].forEach((c, i) => { hash ^= i % 2 ? c.charCodeAt(0) : c.charCodeAt(0) << 8; });
+  return hash & 0x7fff;
+}
 // Admin page to manage entries in the dedicated key store.
 function pageKeys(main) {
   const box = h('div');
@@ -2408,6 +2416,16 @@ function pageKeys(main) {
       e.preventDefault();
       try { await api('POST', '/api/v1/keys', { name: name.value.trim(), value: val.value }); toast(`${name.value.trim()}: added`, 'ok'); name.value = ''; val.value = ''; load(); } catch (er) { replace(msg, h('div', { class: 'msg bad' }, er.message)); } } },
       name, val, h('button', { class: 'primary', type: 'submit' }, 'Add')), msg));
+  const call = h('input', { placeholder: 'your callsign', 'aria-label': 'Callsign', autocomplete: 'off', size: 12, required: true });
+  const code = h('div', { role: 'status' });
+  add(main, h('section', { class: 'panel' },
+    h('h2', {}, 'APRS passcode generator'),
+    h('form', { class: 'row', onsubmit: (e) => {
+      e.preventDefault();
+      const n = aprsPasscode(call.value);
+      replace(code, n === null ? h('div', { class: 'msg bad' }, 'Enter a callsign, with or without an SSID.') : h('p', {}, `Passcode for ${call.value.trim().toUpperCase()}: `, h('code', {}, String(n))));
+    } }, call, h('button', { class: 'primary', type: 'submit' }, 'Generate')), code,
+    h('p', { class: 'muted small' }, 'For licensed amateurs, with their own callsign. OpenLink works out the passcode for its own D-PRS login by itself; use this for other APRS programs.')));
   load();
   return {};
 }
