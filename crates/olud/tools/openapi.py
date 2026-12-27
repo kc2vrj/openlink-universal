@@ -62,6 +62,12 @@ P = {
  "/api/v1/echolink/{name}/station/{callsign}": [("delete", A, "Disconnect a station (and stop keeping it linked).", None, obj, ["name", "callsign"])],
  "/api/v1/echolink/{name}/keep/{target}": [("delete", A, "Stop keeping a station linked (it stays connected for now).", None, obj, ["name", "target"])],
  "/api/v1/echolink/{name}/directory": [("get", A, "Search the node's station directory (never addresses): q is matched against callsign and description, or a node number prefix; under 2 characters gives no results. Ordered exact, callsign prefix, rest. 503 until the first list arrives.", None, obj, ["name", ("q", "query", "string", "Search text."), ("limit", "query", "integer", "Default 30, at most 100.")])],
+ "/api/v1/mcp": [
+   ("get", A, "The MCP server's switches, every system and bridge that can be marked editable, and its tokens.", None, obj, []),
+   ("put", A, "Switch the MCP server (`enabled`) or changes through it (`editing`), and mark items editable (true) or read-only by their `id`.", {"type": "object", "properties": {"enabled": {"type": "boolean"}, "editing": {"type": "boolean"}, "marks": {"type": "object", "additionalProperties": {"type": "boolean"}}}}, report, [])],
+ "/api/v1/mcp/tokens": [("post", A, "A new token for changes through the MCP server; it opens nothing else. Shown once. Remove it with DELETE /api/v1/tokens/{name}.", {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}, obj, [])],
+ "/mcp": [("post", PUB, "Model Context Protocol (streamable HTTP, JSON-RPC 2.0). Looking up is open with api.public_dashboard; changes need an MCP token as a bearer token. 404 unless mcp.enabled.", obj, obj, [])],
+ "/mcp/{token}": [("post", PUB, "The same, with the MCP token in the address, for clients that cannot send a header.", obj, obj, ["token"])],
  "/metrics": [("get", R, "Prometheus metrics (text). Open when api.metrics_public is on; otherwise a token.", None, {"type": "string"}, [])],
 }
 

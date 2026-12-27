@@ -273,7 +273,7 @@ pub fn migrate(hblink_cfg: &str, rules_py: Option<&str>) -> Result<Migration, Mi
         }
     }
 
-    let config = Config { xlx_callhome: None, version: SCHEMA_VERSION, global, api: Api::default(), systems, bridges, m17_bridges: Vec::new(), ysf_bridges: Vec::new(), dstar_bridges: Vec::new(), nxdn_bridges: Vec::new(), p25_bridges: Vec::new(), analog_bridges: Vec::new(), cross_bridges: Vec::new(), codecs: Default::default() };
+    let config = Config { xlx_callhome: None, version: SCHEMA_VERSION, global, api: Api::default(), mcp: Default::default(), systems, bridges, m17_bridges: Vec::new(), ysf_bridges: Vec::new(), dstar_bridges: Vec::new(), nxdn_bridges: Vec::new(), p25_bridges: Vec::new(), analog_bridges: Vec::new(), cross_bridges: Vec::new(), codecs: Default::default() };
     config.validate()?;
     notes.push("Passphrases were copied inline; consider moving them to passphrase_file or passphrase_env.".into());
     Ok(Migration { config, notes })

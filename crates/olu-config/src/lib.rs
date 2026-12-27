@@ -36,6 +36,8 @@ pub struct Config {
     pub global: Global,
     #[serde(default)]
     pub api: Api,
+    #[serde(default)]
+    pub mcp: Mcp,
     #[serde(default, rename = "system")]
     pub systems: Vec<System>,
     #[serde(default, rename = "bridge")]
@@ -335,6 +337,24 @@ pub struct Api {
     /// network you control: passwords and tokens would cross it in the clear.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub insecure: bool,
+}
+
+/// The Model Context Protocol server at `/mcp` (on the `[api]` listener). Changes apply without a
+/// restart.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mcp {
+    /// Serve talkgroups, bridges, reflectors and radio settings to look up: to anyone with
+    /// `api.public_dashboard`, otherwise to a token.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Let holders of an MCP token add things, and change those in `editable`.
+    #[serde(default)]
+    pub editing: bool,
+    /// What may be changed, as "KIND/NAME": "bridge/Club net", "system/M17-REFLECTOR",
+    /// "cross_bridge/LINK". What is added through the MCP server is listed by it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub editable: Vec<String>,
 }
 
 impl Api {

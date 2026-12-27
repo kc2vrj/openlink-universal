@@ -3091,6 +3091,245 @@
     }
    }
   },
+  "/api/v1/mcp": {
+   "get": {
+    "summary": "The MCP server's switches, every system and bridge that can be marked editable, and its tokens",
+    "description": "The MCP server's switches, every system and bridge that can be marked editable, and its tokens. Role: admin.",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "put": {
+    "summary": "Switch the MCP server (`enabled`) or changes through it (`editing`), and mark items editable (true) or read-only by their `id`",
+    "description": "Switch the MCP server (`enabled`) or changes through it (`editing`), and mark items editable (true) or read-only by their `id`. Role: admin.",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Report"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "enabled": {
+          "type": "boolean"
+         },
+         "editing": {
+          "type": "boolean"
+         },
+         "marks": {
+          "type": "object",
+          "additionalProperties": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/mcp/tokens": {
+   "post": {
+    "summary": "A new token for changes through the MCP server; it opens nothing else",
+    "description": "A new token for changes through the MCP server; it opens nothing else. Shown once. Remove it with DELETE /api/v1/tokens/{name}. Role: admin.",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/mcp": {
+   "post": {
+    "summary": "Model Context Protocol (streamable HTTP, JSON-RPC 2.0)",
+    "description": "Model Context Protocol (streamable HTTP, JSON-RPC 2.0). Looking up is open with api.public_dashboard; changes need an MCP token as a bearer token. 404 unless mcp.enabled.",
+    "x-olu-role": "public",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    }
+   }
+  },
+  "/mcp/{token}": {
+   "post": {
+    "summary": "The same, with the MCP token in the address, for clients that cannot send a header",
+    "description": "The same, with the MCP token in the address, for clients that cannot send a header.",
+    "x-olu-role": "public",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    }
+   }
+  },
   "/metrics": {
    "get": {
     "summary": "Prometheus metrics (text)",

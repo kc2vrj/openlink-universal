@@ -125,7 +125,7 @@ fn user_cmd(config: &std::path::Path, action: UserCmd) -> Result<()> {
                 println!("user  {:<20} {:?}", u.name, u.role);
             }
             for t in auth.tokens() {
-                println!("token {:<20} {:?}", t.name, t.role);
+                println!("token {:<20} {}", t.name, if t.mcp { "MCP only".into() } else { format!("{:?}", t.role) });
             }
         }
         UserCmd::Token { name, role } => {

@@ -26,6 +26,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub(crate) mod mcp;
+
 type St = Arc<Daemon>;
 
 pub const COOKIE: &str = "olu_session";
@@ -172,6 +174,10 @@ pub const PATHS: &[&str] = &[
     "/api/v1/announcements/preview",
     "/api/v1/announcements/{id}",
     "/api/v1/announcements/{id}/play",
+    "/api/v1/mcp",
+    "/api/v1/mcp/tokens",
+    "/mcp",
+    "/mcp/{token}",
     "/metrics",
 ];
 
@@ -244,6 +250,10 @@ pub fn router(d: St, _tls: bool) -> Router {
         .route("/api/v1/weather/:system/test-call", post(weather_test_call))
         .route("/api/v1/keys", get(keys_list).post(keys_add))
         .route("/api/v1/keys/:name", axum::routing::patch(keys_update).delete(keys_delete))
+        .route("/api/v1/mcp", get(mcp::settings).put(mcp::change))
+        .route("/api/v1/mcp/tokens", post(mcp::token_add))
+        .route("/mcp", get(mcp::browser).post(mcp::serve))
+        .route("/mcp/:token", post(mcp::serve_private))
         .route("/metrics", get(metrics))
         .merge(crate::web::router())
         .layer(DefaultBodyLimit::max(1 << 20))
@@ -288,6 +298,10 @@ fn principal(d: &Daemon, h: &HeaderMap) -> Option<(Principal, bool)> {
 /// The caller, who must have at least `role`. `change`: the request changes something (a
 /// cookie-authenticated request then needs the CSRF header).
 fn need(d: &Daemon, h: &HeaderMap, role: Role, change: bool) -> R<Principal> {
+    // Run by the MCP server for a token it checked; `mcp::permit` limits what it changes.
+    if let Some(p) = mcp::editor() {
+        return Ok(p);
+    }
     let Some((p, cookie)) = principal(d, h) else {
         return Err(err(StatusCode::UNAUTHORIZED, "log in first"));
     };

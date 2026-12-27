@@ -34,6 +34,11 @@ pub fn rename_system(doc: &mut toml_edit::DocumentMut, old: &str, new: &str) -> 
     if let Some(v) = t.get_mut("name").and_then(|i| i.as_value_mut()) {
         set_str(v, new);
     }
+    let mut marks = crate::api::mcp::read_marks(doc);
+    if marks.remove(&format!("system/{old}")) {
+        marks.insert(format!("system/{new}"));
+        crate::api::mcp::write_marks(doc, &marks);
+    }
     let mut changed = vec![];
     if let Some(bridges) = doc.get_mut("bridge").and_then(|b| b.as_array_of_tables_mut()) {
         for b in bridges.iter_mut() {

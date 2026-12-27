@@ -423,6 +423,7 @@ fn refresh(status: &Shared, name: &str, machine: &Machine) {
                     address: p.addr.to_string(),
                     state: format!("{:?}", p.state).to_lowercase(),
                     pings_received: p.pings_received,
+                    connected_at: (p.state == olu_dmr::master::PeerState::Connected).then_some(p.connected_at),
                 })
                 .collect(),
         ),
@@ -448,6 +449,7 @@ fn ipsc_summary(st: olu_dmr::ipsc::IpscStatus) -> (String, Vec<PeerSummary>) {
             address: m.addr.to_string(),
             state: if m.registered { "registered".into() } else { "unregistered".into() },
             pings_received: 0,
+            connected_at: None,
         })
         .collect();
     (st.state, members)

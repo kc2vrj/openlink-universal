@@ -16,6 +16,9 @@ pub struct PeerSummary {
     pub address: String,
     pub state: String,
     pub pings_received: u64,
+    /// When it finished logging in, on a DMR master.
+    #[serde(skip)]
+    pub connected_at: Option<std::time::Instant>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]

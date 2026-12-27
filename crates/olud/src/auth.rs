@@ -67,6 +67,9 @@ pub struct Token {
     pub sha256: String,
     #[serde(default)]
     pub created_unix: u64,
+    /// For the MCP server only: opens nothing else in the API.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mcp: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -83,6 +86,8 @@ pub struct Listed {
     pub name: String,
     pub role: Role,
     pub created_unix: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mcp: bool,
 }
 
 /// A logged-in session. Expiry is wall-clock time so sessions can be kept across restarts.
@@ -413,15 +418,21 @@ impl Auth {
             return d.users.iter().find(|u| u.name == name).map(|u| Principal { name: u.name.clone(), role: u.role, via: "session" });
         }
         let hx = hex(&h);
-        d.tokens.iter().find(|t| t.sha256 == hx).map(|t| Principal { name: format!("token:{}", t.name), role: t.role, via: "token" })
+        d.tokens.iter().find(|t| t.sha256 == hx && !t.mcp).map(|t| Principal { name: format!("token:{}", t.name), role: t.role, via: "token" })
+    }
+
+    /// The name of the MCP token this is.
+    pub fn mcp_token(&self, token: &str) -> Option<String> {
+        let hx = hex(&sha(token));
+        self.data.read().expect("users").tokens.iter().find(|t| t.mcp && t.sha256 == hx).map(|t| t.name.clone())
     }
 
     pub fn users(&self) -> Vec<Listed> {
-        self.data.read().expect("users").users.iter().map(|u| Listed { name: u.name.clone(), role: u.role, created_unix: u.created_unix }).collect()
+        self.data.read().expect("users").users.iter().map(|u| Listed { name: u.name.clone(), role: u.role, created_unix: u.created_unix, mcp: false }).collect()
     }
 
     pub fn tokens(&self) -> Vec<Listed> {
-        self.data.read().expect("users").tokens.iter().map(|t| Listed { name: t.name.clone(), role: t.role, created_unix: t.created_unix }).collect()
+        self.data.read().expect("users").tokens.iter().map(|t| Listed { name: t.name.clone(), role: t.role, created_unix: t.created_unix, mcp: t.mcp }).collect()
     }
 
     fn change(&self, f: impl FnOnce(&mut UsersFile) -> Result<()>) -> Result<()> {
@@ -512,6 +523,15 @@ impl Auth {
 
     /// A new API token; the token itself is returned once and not stored.
     pub fn add_token(&self, name: &str, role: Role) -> Result<String> {
+        self.new_token(name, role, false)
+    }
+
+    /// A token for the MCP server only.
+    pub fn add_mcp_token(&self, name: &str) -> Result<String> {
+        self.new_token(name, Role::Readonly, true)
+    }
+
+    fn new_token(&self, name: &str, role: Role, mcp: bool) -> Result<String> {
         Self::valid_name(name)?;
         let token = random_token("olt_");
         let h = hex(&sha(&token));
@@ -519,7 +539,7 @@ impl Auth {
             if d.tokens.iter().any(|t| t.name == name) {
                 bail!("token {name} exists");
             }
-            d.tokens.push(Token { name: name.into(), role, sha256: h, created_unix: now_unix() });
+            d.tokens.push(Token { name: name.into(), role, sha256: h, created_unix: now_unix(), mcp });
             Ok(())
         })?;
         Ok(token)

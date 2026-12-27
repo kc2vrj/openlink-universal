@@ -186,6 +186,14 @@ ul.plain li:last-child { border-bottom: 0; }
 .form textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0; }
 .checks label { white-space: nowrap; }
+.mcpswitch { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
+.mcpitems { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.mcpitems label { white-space: normal; display: flex; align-items: center; gap: 4px; }
+.guide p, .guide li { max-width: 75ch; line-height: 1.55; }
+.guide li { margin: 4px 0; }
+.mcpcode { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+.mcpcode pre { margin: 0; padding: 8px 10px; border: 1px solid var(--line, #8884); border-radius: 6px; overflow-x: auto; min-width: 0; }
+.mcptoken { margin: 6px 0; overflow-wrap: anywhere; }
 td.actions { white-space: nowrap; }
 .namecell { display: inline-flex; align-items: center; gap: 6px; }
 

@@ -161,6 +161,7 @@ fn items(c: &Config) -> BTreeMap<String, serde_json::Value> {
     }
     m.insert("[global]".into(), json(&c.global));
     m.insert("[codecs]".into(), json(&c.codecs));
+    m.insert("[mcp]".into(), json(&c.mcp));
     m
 }
 
@@ -420,11 +421,19 @@ impl Daemon {
     /// Change the configuration text with `toml_edit` (comments and layout kept) and apply it.
     pub async fn edit(self: &Arc<Self>, f: impl FnOnce(&mut toml_edit::DocumentMut) -> std::result::Result<(), String> + Send + 'static) -> std::result::Result<Report, String> {
         let d = self.clone();
+        // Asked for with an MCP token: held to what is marked editable.
+        let limited = crate::api::mcp::limited();
         tokio::spawn(async move {
             let mut engine = d.engine.lock().await;
             let text = d.cur.read().expect("config").text.clone();
             let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("current configuration: {e}"))?;
             f(&mut doc)?;
+            if limited {
+                let old = d.cur.read().expect("config").cfg.clone();
+                crate::api::mcp::permit(&old, &mut doc)?;
+            } else {
+                crate::api::mcp::tidy(&mut doc);
+            }
             d.apply_now(&mut engine, &doc.to_string(), true).await
         }).await.unwrap_or_else(|e| Err(format!("editing failed: {e}")))
     }

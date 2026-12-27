@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added an MCP server at `/mcp`, off by default: talkgroups, reflectors, connected stations and radio settings to look up,
+  and, with an access token, changes to what the new MCP page marks editable. See `docs/mcp.md`. An
+  older olud refuses a configuration with an `[mcp]` section.
 - Added opt-in D-STAR GPS-A forwarding to APRS-IS from selected direct RF gateways.
 - The same gate sends M17 positions (GNSS data in the META field, specification version 2), YSF
   positions (V/D voice data channel) and DMR positions (GPS Info in embedded signalling).

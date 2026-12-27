@@ -2014,3 +2014,171 @@ async fn a_links_only_change_does_not_restart_the_node() {
     }
     h.stop().await;
 }
+
+async fn rpc(api: SocketAddr, auth: Option<&str>, method: &str, params: Value) -> Resp {
+    let hdr: Vec<(&str, &str)> = auth.iter().map(|a| ("Authorization", *a)).collect();
+    http(api, "POST", "/mcp", &hdr, Some(json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params }))).await
+}
+
+/// A tool's answer: Ok(structured) or Err(message).
+async fn tool(api: SocketAddr, auth: Option<&str>, name: &str, args: Value) -> Result<Value, String> {
+    let r = rpc(api, auth, "tools/call", json!({ "name": name, "arguments": args })).await;
+    assert_eq!(r.status, 200, "{name}: {}", r.body);
+    let v = &r.body["result"];
+    assert!(v.is_object(), "{name}: {}", r.body);
+    if v["isError"] == true { Err(v["content"][0]["text"].as_str().unwrap().to_string()) } else { Ok(v["structuredContent"].clone()) }
+}
+
+/// The MCP server: looking up as a guest (no addresses), an MCP token that opens nothing else,
+/// the editing switch, items read-only until marked, and each kind of change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_reads_for_guests_and_edits_what_is_marked() {
+    let dir = tmpdir("mcp");
+    let path = dir.join("olu.toml");
+    let api_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let rule = |sys: &str, tg: u32| format!("[[bridge.rule]]\nsystem = \"{sys}\"\nts = 2\ntgid = {tg}\nactive = false\ntimeout_secs = 900\ntimer_type = \"ON\"\non = [{tg}]\noff = [4000]\n");
+    let cfg = format!(
+        "version = 1\n# Kept.\n[api]\nlisten = \"127.0.0.1:{api_port}\"\nusers_file = \"{users}\"\naudit_file = \"{audit}\"\npublic_dashboard = true\n\n[global]\ndata_dir = \"{data}\"\n\n[[system]]\nname = \"M1\"\nmode = \"master\"\nlisten = \"127.0.0.1:0\"\npassphrase = \"master-secret\"\n\n[[system]]\nname = \"OBP\"\nmode = \"openbridge\"\nlisten = \"127.0.0.1:0\"\ntarget = \"192.0.2.44:62040\"\nnetwork_id = 3100\npassphrase = \"bridge-secret\"\n\n[[bridge]]\nname = \"Club net\"\n{a}\n[[bridge]]\nname = \"Private\"\n{b}",
+        users = dir.join("users.toml").display(), audit = dir.join("audit.log").display(), data = dir.display(), a = rule("M1", 3100), b = rule("M1", 3999)
+    );
+    std::fs::write(&path, cfg).unwrap();
+    let auth = Auth::load(&dir.join("users.toml"), 12).unwrap();
+    auth.add_user("admin", Role::Admin, "admin password").unwrap();
+    drop(auth);
+    let h = olud::run(&path).await.unwrap();
+    let api = h.api_addr.unwrap();
+    let (tok, cookie) = login(api, "admin", "admin password").await;
+    let a = bearer(&tok);
+    let admin = [("Authorization", a.as_str())];
+    let put = |body: Value| http(api, "PUT", "/api/v1/mcp", &admin, Some(body));
+
+    // Off until switched on, and the page is for admins.
+    assert_eq!(rpc(api, None, "ping", json!({})).await.status, 404);
+    assert_eq!(http(api, "GET", "/api/v1/mcp", &[], None).await.status, 401);
+    let r = put(json!({ "enabled": true })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body["restarted"], Value::Null, "nothing restarts: {}", r.body);
+
+    // The protocol, as a guest.
+    let r = rpc(api, None, "initialize", json!({ "protocolVersion": "2025-06-18" })).await;
+    assert_eq!(r.body["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(rpc(api, None, "initialize", json!({ "protocolVersion": "1999-01-01" })).await.body["result"]["protocolVersion"], "2025-11-25");
+    let r = http(api, "POST", "/mcp", &[], Some(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))).await;
+    assert_eq!(r.status, 202);
+    assert_eq!(http(api, "GET", "/mcp", &[], None).await.status, 405);
+    // A browser is sent to the page that explains it.
+    let r = http(api, "GET", "/mcp", &[("Accept", "text/html,*/*")], None).await;
+    assert!(r.status == 303 && r.headers.contains("/#/mcp-guide"), "{}", r.headers);
+    assert_eq!(rpc(api, None, "nope", json!({})).await.body["error"]["code"], -32601);
+    let r = http(api, "POST", "/mcp", &[("Origin", "https://evil.example")], Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))).await;
+    assert_eq!(r.status, 403);
+    let names = |v: &Value| v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let guest_tools = names(&rpc(api, None, "tools/list", json!({})).await.body);
+    assert_eq!(guest_tools, ["server_info", "find_talkgroups", "radio_settings", "list_reflectors", "list_stations", "list_systems", "list_bridges"]);
+
+    // Looking up; nothing secret in any answer.
+    let f = tool(api, None, "find_talkgroups", json!({ "query": "TG 3100" })).await.unwrap();
+    assert_eq!(f["found"], 1);
+    assert_eq!(f["talkgroups"][0]["dmr"][0]["how"], "on demand: keying TG 3100 turns it on; it turns off 15 minutes after the last call; keying TG 4000 turns it off at once");
+    let s = tool(api, None, "radio_settings", json!({ "talkgroups": ["club net", "777"], "system": "m1" })).await.unwrap();
+    assert_eq!((&s["channels"][0]["slot"], &s["channels"][0]["tx_contact"], &s["not_found"]), (&json!(2), &json!(3100), &json!(["777"])));
+    let l = tool(api, None, "list_stations", json!({ "system": "m1" })).await.unwrap();
+    assert_eq!((&l["connected"], &l["systems"][0]["system"], &l["systems"][0]["stations"]), (&json!(0), &json!("M1"), &json!([])));
+    assert!(tool(api, None, "list_stations", json!({ "system": "OBP" })).await.unwrap_err().contains("no DMR master or reflector called OBP"));
+    let mut seen = String::new();
+    for t in &guest_tools {
+        let args = if t == "radio_settings" { json!({ "talkgroups": ["3100"] }) } else { json!({}) };
+        seen += &tool(api, None, t, args).await.unwrap().to_string();
+    }
+    for secret in ["master-secret", "bridge-secret", "192.0.2.44", "127.0.0.1", "olu.toml", "users.toml"] {
+        assert!(!seen.contains(secret), "{secret} in {seen}");
+    }
+
+    // Changes: not as a guest, not with a cookie, not with the admin's own login or API token.
+    let new = json!({ "name": "Chat", "tg": 3200, "dmr": [{ "system": "M1", "slot": 1, "on_demand": true }, { "system": "OBP", "slot": 1 }] });
+    assert!(tool(api, None, "save_talkgroup", new.clone()).await.unwrap_err().contains("access token"));
+    let r = http(api, "POST", "/mcp", &[("Cookie", &cookie), ("X-OLU-CSRF", "1")], Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "save_talkgroup", "arguments": new } }))).await;
+    assert_eq!(r.body["result"]["isError"], true, "{}", r.body);
+    assert!(tool(api, Some(&a), "save_talkgroup", new.clone()).await.unwrap_err().contains("access token"));
+    assert_eq!(rpc(api, Some("Bearer olt_wrong"), "ping", json!({})).await.status, 401);
+
+    // A token for the MCP server opens nothing else.
+    let r = http(api, "POST", "/api/v1/mcp/tokens", &admin, Some(json!({ "name": "friend" }))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let mt = r.body["token"].as_str().unwrap().to_string();
+    let mb = bearer(&mt);
+    let m = Some(mb.as_str());
+    for p in ["/api/v1/config", "/api/v1/users", "/api/v1/talkgroups", "/api/v1/tokens", "/api/v1/mcp", "/api/v1/keys"] {
+        assert_eq!(http(api, "GET", p, &[("Authorization", mb.as_str())], None).await.status, 401, "{p}");
+    }
+    assert_eq!(names(&rpc(api, m, "tools/list", json!({})).await.body).len(), 20);
+    assert!(tool(api, m, "save_talkgroup", new.clone()).await.unwrap_err().contains("switched off"));
+    assert_eq!(put(json!({ "editing": true })).await.status, 200);
+
+    // Adding: applied, on demand as asked, and editable from then on.
+    let r = tool(api, m, "save_talkgroup", new).await.unwrap();
+    assert!(r["changes"].as_array().unwrap().contains(&json!("bridge Chat added")), "{r}");
+    let f = tool(api, m, "find_talkgroups", json!({ "query": "Chat" })).await.unwrap();
+    let t = &f["talkgroups"][0];
+    assert!(t["dmr"][0]["how"].as_str().unwrap().starts_with("on demand: keying TG 3200"), "{t}");
+    assert_eq!((&t["dmr"][1]["how"], &t["editable"]), (&json!("always on"), &json!(true)));
+
+    // Read-only until marked; a partial change keeps the rest.
+    let e = tool(api, m, "save_talkgroup", json!({ "name": "Club net", "tg": 3101 })).await.unwrap_err();
+    assert!(e.contains("Club net is read-only"), "{e}");
+    assert!(tool(api, m, "remove", json!({ "kind": "talkgroup", "name": "Private" })).await.unwrap_err().contains("read-only"));
+    assert!(tool(api, m, "set_enabled", json!({ "name": "M1", "enabled": false })).await.unwrap_err().contains("read-only"));
+    assert!(tool(api, m, "save_talkgroup", json!({ "name": "Sneaky", "tg": 3999, "dmr": [{ "system": "M1", "slot": 2 }] })).await.unwrap_err().contains("already used by the talkgroup Private"));
+    assert_eq!(put(json!({ "marks": { "bridge/Nope": true } })).await.status, 422);
+    assert_eq!(put(json!({ "marks": { "bridge/Club net": true, "system/OBP": true } })).await.status, 200);
+    tool(api, m, "save_talkgroup", json!({ "name": "Club net", "tg": 3101 })).await.unwrap();
+    let f = tool(api, m, "find_talkgroups", json!({ "query": "3101" })).await.unwrap();
+    assert!(f["talkgroups"][0]["dmr"][0]["how"].as_str().unwrap().contains("keying TG 3101 turns it on; it turns off 15 minutes"), "{f}");
+
+    // A reflector, joined to the talkgroup, changed, renamed (the marks follow), stopped.
+    tool(api, m, "save_reflector", json!({ "name": "YSF-NEW", "kind": "ysf", "port": free_udp(), "reflector_name": "New room" })).await.unwrap();
+    tool(api, m, "save_reflector", json!({ "name": "YSF-NEW", "description": "changed" })).await.unwrap();
+    tool(api, m, "save_talkgroup", json!({ "name": "Club net", "others": ["YSF-NEW"] })).await.unwrap();
+    assert!(tool(api, m, "save_bridge", json!({ "kind": "cross_bridge", "name": "X", "members": ["bridge:Private:3999", "YSF-NEW"] })).await.is_err());
+    tool(api, m, "rename_system", json!({ "name": "YSF-NEW", "new_name": "YSF-CLUB" })).await.unwrap();
+    let l = tool(api, m, "list_reflectors", json!({})).await.unwrap();
+    assert_eq!((&l["reflectors"][0]["name"], &l["reflectors"][0]["editable"], &l["reflectors"][0]["description"]), (&json!("YSF-CLUB"), &json!(true), &json!("changed")));
+    tool(api, m, "set_enabled", json!({ "name": "YSF-CLUB", "enabled": false })).await.unwrap();
+
+    // Other links: only what is given changes, and passwords go to files.
+    tool(api, m, "save_openbridge", json!({ "name": "OBP", "network_id": 3101 })).await.unwrap();
+    tool(api, m, "save_openbridge", json!({ "name": "OBP2", "target": "192.0.2.9:62040", "network_id": 5, "passphrase": "typed-secret", "port": free_udp() })).await.unwrap();
+    tool(api, m, "save_allstar", json!({ "name": "NODE", "node": "1999", "port": free_udp(), "allow": ["41002"] })).await.unwrap();
+    tool(api, m, "save_allstar", json!({ "name": "NODE", "allow": ["41003"] })).await.unwrap();
+    assert!(tool(api, m, "save_allstar", json!({ "name": "NODE", "password_file": "/etc/passwd" })).await.is_err());
+    tool(api, m, "save_ipsc", json!({ "name": "IPSC", "role": "master", "peer_id": 9, "port": free_udp() })).await.unwrap();
+    tool(api, m, "save_ipsc", json!({ "name": "IPSC", "slots": "2" })).await.unwrap();
+    assert!(tool(api, m, "save_openbridge", json!({ "name": "../x", "target": "192.0.2.9:62040", "network_id": 5, "passphrase": "p" })).await.is_err());
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("# Kept.") && text.contains("target = \"192.0.2.44:62040\"") && text.contains("network_id = 3101") && text.contains("41003"), "{text}");
+    assert!(!text.contains("typed-secret"));
+    assert_eq!(std::fs::read_to_string(dir.join("openbridge-OBP2.pass")).unwrap(), "typed-secret");
+
+    // Removing: with its places in bridges, but not out of a read-only one.
+    assert_eq!(put(json!({ "marks": { "bridge/Club net": false } })).await.status, 200);
+    assert!(tool(api, m, "remove", json!({ "kind": "system", "name": "YSF-CLUB" })).await.unwrap_err().contains("Club net is read-only"));
+    assert_eq!(put(json!({ "marks": { "bridge/Club net": true } })).await.status, 200);
+    for (kind, name) in [("system", "YSF-CLUB"), ("system", "NODE"), ("system", "OBP2"), ("system", "IPSC"), ("talkgroup", "Chat")] {
+        tool(api, m, "remove", json!({ "kind": kind, "name": name })).await.unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    let r = http(api, "GET", "/api/v1/mcp", &admin, None).await.body;
+    let on: Vec<&str> = r["items"].as_array().unwrap().iter().filter(|i| i["editable"] == true).map(|i| i["id"].as_str().unwrap()).collect();
+    assert_eq!(on, ["bridge/Club net", "system/OBP"]);
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("Chat"), "no mark left behind");
+
+    // In the audit log under the token's name; the token also works in the address; cancelled,
+    // it stops at once.
+    let log = http(api, "GET", "/api/v1/audit", &admin, None).await.body.to_string();
+    assert!(log.contains("mcp:friend") && !log.contains("typed-secret") && !log.contains(&mt), "{log}");
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+    assert_eq!(http(api, "POST", &format!("/mcp/{mt}"), &[], Some(ping.clone())).await.status, 200);
+    assert_eq!(http(api, "DELETE", "/api/v1/tokens/friend", &admin, None).await.status, 200);
+    assert_eq!(rpc(api, m, "ping", json!({})).await.status, 401);
+    assert_eq!(http(api, "POST", &format!("/mcp/{mt}"), &[], Some(ping)).await.status, 401);
+    h.stop().await;
+}

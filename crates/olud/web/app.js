@@ -222,6 +222,133 @@ function connect() {
   };
 }
 function refresh() { if (S.page && S.page.update) S.page.update(); }
+// ----- MCP guide: for anyone, what the MCP server is and how to use it -----
+function pageMcpGuide(main) {
+  const url = location.origin + '/mcp';
+  const copy = (text) => h('button', { class: 'small', onclick: () => navigator.clipboard && navigator.clipboard.writeText(text).then(() => toast('Copied', 'ok')) }, 'Copy');
+  const code = (text) => h('div', { class: 'mcpcode' }, h('pre', {}, text), copy(text));
+  const section = (title, ...kids) => h('section', { class: 'panel guide' }, h('h2', {}, title), kids);
+  const p = (...k) => h('p', {}, k);
+  // Asks the MCP server itself, as any app would.
+  async function call(name, args) {
+    const r = await fetch('/mcp', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+    const v = await r.json();
+    if (!r.ok) throw new Error(r.status === 404 ? 'The MCP server is switched off just now.' : r.status === 401 ? 'Looking things up here needs an access token.' : v.error);
+    if (v.error) throw new Error(v.error.message);
+    if (v.result.isError) throw new Error(v.result.content[0].text);
+    return v.result.structuredContent;
+  }
+  const state = h('p', { class: 'muted' });
+  call('server_info', {}).then((i) => { state.textContent = `It is on now, with ${i.talkgroups} talkgroups and ${i.reflectors} reflectors to look up.`; }).catch((e) => { state.textContent = e.message; });
+  const q = h('input', { placeholder: 'Talkgroup name or number', size: 26, 'aria-label': 'Talkgroup name or number' });
+  const out = h('div');
+  const tryIt = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await call('find_talkgroups', { query: q.value.trim(), limit: 8 });
+      const rows = r.talkgroups.flatMap((t) => t.dmr.filter((l) => l.for_radios).map((l) => h('tr', {}, h('td', {}, h('strong', {}, t.name)), h('td', { class: 'num' }, l.tg), h('td', {}, l.system), h('td', {}, 'Slot ' + l.slot), h('td', {}, l.how))));
+      replace(out, h('div', { class: 'scroll' }, table(['Name', 'Talkgroup#', 'System', 'Slot', 'How it works'], rows, 'No talkgroup matches.')), r.found > r.talkgroups.length ? h('p', { class: 'muted' }, `Showing ${r.talkgroups.length} of ${r.found}.`) : null);
+    } catch (er) { replace(out, h('div', { class: 'msg bad' }, er.message)); }
+  };
+  add(main,
+    section('What this is',
+      p('This server has an MCP server: an address that apps can use to look things up here for you. MCP (Model Context Protocol) is a common way for apps to use outside services. Connect one that supports it, then ask in plain words, for example:'),
+      h('ul', {}, h('li', {}, '“Which talkgroups link to TGIF, and how do I turn them on?”'), h('li', {}, '“What do I program in my radio for talkgroup 2021?”'), h('li', {}, '“Which reflectors are running, and what are they linked to?”'), h('li', {}, '“Who is connected right now?”')),
+      p('Looking things up is free to use and changes nothing. Passwords and network addresses are never given out.'), state),
+    section('Try it', p('This asks the MCP server the same way an app does.'), h('form', { class: 'row', onsubmit: tryIt }, q, h('button', { class: 'primary', type: 'submit' }, 'Look up')), out),
+    section('Connect an app',
+      h('ol', {}, h('li', {}, 'In the app, find where MCP servers, connectors or integrations are added.'), h('li', {}, 'Add a remote (HTTP) server with this address:', code(url)), h('li', {}, 'Leave sign-in empty. No account is needed to look things up.')),
+      p('For an app set up with a file, this is the usual form (some name the parts a little differently):'),
+      code(JSON.stringify({ mcpServers: { openlink: { type: 'http', url } } }, null, 2))),
+    section('What it can look up',
+      table(['Ask about', 'You get'], [
+        ['Talkgroups', 'Name, number, system and slot, whether it is always on or keyed up, how to turn it off, and what it links to'],
+        ['Radio programming', 'Contacts, receive group list and a channel for each talkgroup. Frequency and colour code come from your own repeater or hotspot'],
+        ['Reflectors', 'M17, YSF, NXDN, P25 and D-STAR: modules or talkgroup, port, and stations connected'],
+        ['Connected stations', 'Callsign and DMR ID of the repeaters and hotspots on the DMR masters, and the stations on the reflectors'],
+        ['Systems and bridges', 'What is linked to what, and whether it is working'],
+      ].map(([a, b]) => h('tr', {}, h('td', {}, h('strong', {}, a)), h('td', {}, b))))),
+    section('Making changes',
+      p('Changes need an access token from the administrator of this server. With one, an app can add talkgroups, bridges, reflectors, D-STAR links, AllStar and EchoLink nodes and other links, and change the ones marked editable. Everything else stays read-only.'),
+      h('ul', {},
+        h('li', {}, 'Send the token as a header: ', h('code', {}, 'Authorization: Bearer YOUR-TOKEN')),
+        h('li', {}, 'If the app only takes an address, use ', h('code', {}, url + '/YOUR-TOKEN')),
+        h('li', {}, 'Keep the token private, like a password. The administrator can cancel it at any time.'),
+        h('li', {}, 'Changes take effect at once on the live server. Each is checked and logged, and the settings are backed up first.')),
+      can('admin') ? p('You are an administrator: ', h('a', { href: '#/mcp' }, 'open the MCP settings'), ' to switch editing on, make tokens and choose what is editable.') : null));
+  return {};
+}
+
+// ----- MCP server: who may look, who may change, and what -----
+const MCP_KINDS = { bridge: 'Talkgroups', cross_bridge: 'Cross-mode bridges', m17_bridge: 'M17 bridges', ysf_bridge: 'YSF bridges', dstar_bridge: 'D-STAR bridges', nxdn_bridge: 'NXDN bridges', p25_bridge: 'P25 bridges', analog_bridge: 'Analog bridges', system: 'Reflectors, links and nodes' };
+function pageMcp(main) {
+  const top = h('div'), items = h('div'), tokens = h('div');
+  const url = location.origin + '/mcp';
+  let data = null, filter = '';
+  add(main, h('section', { class: 'panel' }, h('h2', {}, 'MCP server', h('span', { class: 'muted' }, 'Lets apps that speak the Model Context Protocol look up talkgroups and radio settings, and make changes you allow.')), top),
+    h('section', { class: 'panel' }, h('h2', {}, 'Access tokens', h('span', { class: 'muted' }, 'Needed to change anything. A token opens nothing but the MCP server.')), tokens),
+    h('section', { class: 'panel' }, h('h2', {}, 'Editable', h('span', { class: 'muted' }, 'Anything not ticked is read-only. What is added through the MCP server is ticked for you.')), items));
+  async function load(shown) {
+    try { data = await get('/mcp'); } catch (e) { fail(e); return; }
+    drawTop(); drawTokens(shown); drawItems();
+  }
+  async function send(body, done) {
+    try { await api('PUT', '/api/v1/mcp', body); toast(done, 'ok'); } catch (e) { fail(e); }
+    await load();
+  }
+  const sw = (label, key, about) => h('label', { class: 'mcpswitch' },
+    h('input', { type: 'checkbox', checked: data[key] ? 'checked' : null, onchange: (e) => send({ [key]: e.target.checked }, `${label}: ${e.target.checked ? 'on' : 'off'}`) }),
+    h('span', {}, h('strong', {}, label), h('span', { class: 'muted small' }, ' ' + about)));
+  function drawTop() {
+    replace(top,
+      sw('MCP server', 'enabled', data.public ? 'Anyone may look up talkgroups, bridges, reflectors and radio settings; addresses and passwords are never shown.' : 'A token is needed to look, as the public dashboard is off.'),
+      sw('Allow MCP editing', 'editing', 'Holders of an access token may add things, and change what is ticked below.'),
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Address: '), h('code', {}, url), copy(url), h('a', { href: '#/mcp-guide' }, 'How to use it')));
+  }
+  const copy = (text) => h('button', { class: 'small', onclick: () => navigator.clipboard && navigator.clipboard.writeText(text).then(() => toast('Copied', 'ok')) }, 'Copy');
+  function drawTokens(shown) {
+    const name = h('input', { placeholder: 'who it is for', maxlength: 64, autocomplete: 'off' });
+    const msg = h('div');
+    replace(tokens,
+      shown ? h('div', { class: 'msg warn' }, h('strong', {}, `Token for ${shown.name}. Copy it now, it is not shown again.`),
+        h('div', { class: 'mcptoken' }, 'Token: ', h('code', {}, shown.token), ' ', copy(shown.token)),
+        h('div', { class: 'mcptoken' }, 'For an app that only takes an address: ', h('code', {}, `${url}/${shown.token}`), ' ', copy(`${url}/${shown.token}`)),
+        h('div', { class: 'small' }, 'Treat both like a password: whoever has one can make the changes you allow below.')) : null,
+      table(['For', 'Created', ''], data.tokens.map((t) => h('tr', {}, h('td', {}, h('strong', {}, t.name)), h('td', {}, t.created_unix ? dateTime(t.created_unix * 1000) : ''),
+        h('td', {}, h('button', { class: 'small danger', onclick: async () => { if (!confirm(`Cancel the token for ${t.name}? It stops working at once.`)) return; try { await api('DELETE', '/api/v1/tokens/' + encodeURIComponent(t.name)); } catch (e) { fail(e); } load(); } }, 'Cancel token')))), 'No tokens: nobody can make changes.'),
+      h('form', { class: 'row', onsubmit: async (e) => { e.preventDefault(); try { load(await api('POST', '/api/v1/mcp/tokens', { name: name.value.trim() })); } catch (er) { replace(msg, h('div', { class: 'msg bad' }, er.message)); } } },
+        name, h('button', { class: 'primary', type: 'submit' }, 'Create token')), msg);
+  }
+  function drawItems() {
+    const list = h('div');
+    const shown = () => data.items.filter((i) => !filter || i.name.toLowerCase().includes(filter) || (i.detail || '').toLowerCase().includes(filter));
+    const all = (on) => {
+      const change = shown().filter((i) => i.editable !== on);
+      if (!change.length) return;
+      if (on && !confirm(`Make ${change.length} item${change.length === 1 ? '' : 's'} editable through the MCP server?`)) return;
+      send({ marks: Object.fromEntries(change.map((i) => [i.id, on])) }, `${change.length} ${on ? 'editable' : 'read-only'}`);
+    };
+    const box = (i) => h('label', {}, h('input', { type: 'checkbox', checked: i.editable ? 'checked' : null, onchange: async (e) => {
+      const on = e.target.checked;
+      e.target.disabled = true;
+      try { await api('PUT', '/api/v1/mcp', { marks: { [i.id]: on } }); i.editable = on; } catch (er) { fail(er); e.target.checked = !on; }
+      e.target.disabled = false;
+    } }), ' ', i.name, i.detail ? h('span', { class: 'muted small' }, ` (${i.detail})`) : null);
+    const draw = () => {
+      const s = shown();
+      replace(list, Object.keys(MCP_KINDS).map((k) => {
+        const mine = s.filter((i) => i.kind === k).sort((a, b) => a.name.localeCompare(b.name));
+        return mine.length ? [h('h3', {}, MCP_KINDS[k]), h('div', { class: 'checks mcpitems' }, mine.map(box))] : null;
+      }), s.length ? null : h('p', { class: 'muted' }, 'No match.'));
+    };
+    replace(items, h('div', { class: 'row' }, h('input', { placeholder: 'Find by name or number', size: 26, value: filter, oninput: (e) => { filter = e.target.value.toLowerCase(); draw(); } }), h('span', { class: 'spacer' }),
+      h('button', { class: 'small', onclick: () => all(true) }, 'Tick all shown'), h('button', { class: 'small', onclick: () => all(false) }, 'Untick all shown')), list,
+      h('p', { class: 'muted small' }, 'A talkgroup includes the bridge that joins it to other modes. DMR masters, other network logins, users and server settings are only changed on this site.'));
+    draw();
+  }
+  load();
+  return {};
+}
 
 // ---------- pages ----------
 // [path, label, role, page, shown on the public dashboard]
@@ -252,6 +379,8 @@ const PAGES = [
   ['logs', 'Logs', 'readonly', pageLogs],
   ['config', 'Config', 'admin', pageConfig],
   ['users', 'Users', 'readonly', pageUsers],
+  ['mcp', 'MCP', 'admin', pageMcp],
+  ['mcp-guide', 'MCP guide', 'readonly', pageMcpGuide, true],
   ['audit', 'Audit', 'admin', pageAudit],
   ['keys', 'Keys', 'admin', pageKeys],
 ];
@@ -261,7 +390,8 @@ const MENU = [
   '', 'routing',
   ['Networks', ['systems', 'allstar', 'echolink', 'dstar', 'reflectors', 'openbridge', 'ipsc']],
   ['Services', ['talkgroups', 'announcements', 'weather']],
-  ['Admin', ['host', 'codecs', 'logs', 'config', 'users', 'audit', 'keys']],
+  'mcp-guide',
+  ['Admin', ['host', 'codecs', 'logs', 'config', 'users', 'mcp', 'audit', 'keys']],
 ];
 
 const canSee = (p) => (guest() ? !!p[4] : can(p[2]));
@@ -2340,7 +2470,7 @@ function pageUsers(main) {
       const msg = h('div');
       replace(tokens,
         shown ? h('div', { class: 'msg warn' }, `Token ${shown.name} — copy it now, it is not shown again:`, h('div', {}, h('code', {}, shown.token), ' ', h('button', { class: 'small', onclick: () => navigator.clipboard && navigator.clipboard.writeText(shown.token).then(() => toast('Copied', 'ok')) }, 'Copy'))) : null,
-        table(['Token', 'Role', 'Created', ''], list.map((t) => h('tr', {}, h('td', {}, h('strong', {}, t.name)), h('td', {}, t.role), h('td', {}, t.created_unix ? dateTime(t.created_unix * 1000) : ''),
+        table(['Token', 'Role', 'Created', ''], list.map((t) => h('tr', {}, h('td', {}, h('strong', {}, t.name)), h('td', {}, t.mcp ? 'MCP only' : t.role), h('td', {}, t.created_unix ? dateTime(t.created_unix * 1000) : ''),
           h('td', {}, h('button', { class: 'small danger', onclick: async () => { if (!confirm(`Revoke ${t.name}?`)) return; try { await api('DELETE', '/api/v1/tokens/' + encodeURIComponent(t.name)); loadTokens(); } catch (er) { fail(er); } } }, 'Revoke')))), 'No tokens.'),
         h('h3', {}, 'Create token'),
         h('form', { class: 'row', onsubmit: async (e) => { e.preventDefault(); try { const r = await api('POST', '/api/v1/tokens', { name: name.value.trim(), role: role.value }); loadTokens(r); } catch (er) { replace(msg, h('div', { class: 'msg bad' }, er.message)); } } }, name, role, h('button', { class: 'primary', type: 'submit' }, 'Create')),

@@ -4,15 +4,15 @@ olud serves its web UI at the `[api] listen` address. Without `api.users_file` i
 and open (keep it on loopback). With users, everyone logs in, and what they can change depends
 on their role:
 
-- **readonly:** sees every page except Config and Audit.
+- **readonly:** sees every page except Config, MCP, Audit and Keys.
 - **operator:** can also enable and disable systems, connect and disconnect AllStar nodes, edit
   and play announcements, and reload the configuration from disk (through the API).
 - **admin:** can change everything: add, edit, rename and remove systems, bridges, reflectors,
   links and users, and edit the configuration file.
 
-The top bar has Dashboard and Routing, and three menus: **Networks** (systems and each network's
+The top bar has Dashboard, Routing and the MCP guide, and three menus: **Networks** (systems and each network's
 page), **Services** (talkgroups, announcements, weather) and **Admin** (host, codecs, logs,
-configuration, users, audit). Pages a role cannot open are left out.
+configuration, users, MCP, audit). Pages a role cannot open are left out.
 
 Every change is checked before it is applied, saved to the configuration file with its comments
 kept, and recorded in the audit log. A backup of the file is made first. Only the systems a
@@ -46,6 +46,8 @@ already configured, the UI opens the normal login page.
 | **Host** | CPU and memory used, network interfaces | — |
 | **Logs** | olud's recent log lines | — |
 | **Users** | your account; for admins, every user and API token | change your password; add users and tokens, set roles (admin) |
+| **MCP** | the MCP server: its address, access tokens, and what may be changed through it | switch it and editing on or off, tick items editable, create and cancel tokens (admin). See `docs/mcp.md` |
+| **MCP guide** | for everyone: what the MCP server is, how to connect an app, and a lookup to try | — |
 | **Config** | the configuration file | edit, check and apply; reload from disk; restore a backup (admin) |
 | **Audit** | who changed what, from where, and whether it worked | — |
 
