@@ -1871,6 +1871,14 @@ function memberLabel(m) {
   return p.join(' ');
 }
 
+// A bridge's name with its local talkgroup: "NC TAC TG 31370". Local is the number used on this server's
+// own masters; the other side of a link may use another one.
+function bridgeTitle(b) {
+  const tgs = b.members.map((m) => m.split(':')).filter((p) => p.length === 3 && (p[0] === 'bridge' || /^[12]$/.test(p[1])) && /^\d+$/.test(p[2]));
+  const own = tgs.find((p) => p[0] === 'bridge' || ((S.topology.systems.find((s) => s.name === p[0]) || {}).mode === 'master')) || tgs[0];
+  return own ? `${b.name} TG ${own[2]}` : b.name;
+}
+
 const NARROW = window.matchMedia('(max-width: 720px)');
 const narrow = () => NARROW.matches;
 
@@ -1898,7 +1906,7 @@ function pageRouting(main) {
       h('div', { class: 'chips' }, systems.map((s) => h('button', { class: 'chip sysbtn ' + sysState[s.name] + (sel && sel.system === s.name ? ' sel' : ''), onclick: () => pick(() => { sel = { system: s.name }; draw(); showSystem(s); }) }, s.name))),
       h('h3', {}, 'Bridges'),
       bridges.map((b) => h('button', { class: 'mrow' + (b.kind === 'cross_bridge' ? ' xc' : '') + (sel && sel.kind === b.kind && sel.name === b.name ? ' sel' : ''), onclick: () => pick(() => { sel = { kind: b.kind, name: b.name }; draw(); showBridge(b); }) },
-        h('div', {}, h('strong', {}, b.name), ' ', h('span', { class: 'muted small' }, KIND_NAMES[b.kind] || b.kind)),
+        h('div', {}, h('strong', {}, bridgeTitle(b)), ' ', h('span', { class: 'muted small' }, KIND_NAMES[b.kind] || b.kind)),
         h('div', { class: 'chips' }, b.members.map((m) => h('span', { class: 'chip ' + (sysState[memberSystem(m)] || '') }, memberLabel(m))))))));
   }
 
@@ -1910,7 +1918,7 @@ function pageRouting(main) {
     if (narrow()) { drawList(systems, bridges); return; }
     const rowH = 46, top = 16;
     const H = Math.max(systems.length, bridges.length, 1) * rowH + top * 2;
-    const W = 860, sx = 20, sw = 230, bx = 560, bw = 260;
+    const W = 900, sx = 20, sw = 230, bx = 560, bw = 300;
     const ys = {}, yb = {};
     const sStep = Math.max(rowH, (H - top * 2) / Math.max(systems.length, 1));
     const bStep = Math.max(rowH, (H - top * 2) / Math.max(bridges.length, 1));
@@ -1947,7 +1955,7 @@ function pageRouting(main) {
       const cls = 'br' + (b.kind === 'cross_bridge' ? ' xc' : '') + (sel && sel.kind === b.kind && sel.name === b.name ? ' sel' : '');
       nodes.append(sv('g', { class: cls, onclick: () => { sel = { kind: b.kind, name: b.name }; draw(); showBridge(b); } },
         sv('rect', { x: bx, y: yb[key] - 17, width: bw, height: 34, rx: 17 }),
-        sv('text', { x: bx + 14, y: yb[key] - 2 }, b.name),
+        sv('text', { x: bx + 14, y: yb[key] - 2 }, bridgeTitle(b)),
         sv('text', { x: bx + 14, y: yb[key] + 12, class: 'sub' }, `${KIND_NAMES[b.kind] || b.kind} · ${b.members.length} members`)));
     }
     svgEl.append(edges, nodes);
@@ -1959,12 +1967,12 @@ function pageRouting(main) {
     replace(side, h('h2', {}, s.name, stateBadge(s.state, s.enabled)),
       h('p', { class: 'muted' }, `${s.mode || s.family} · listens on ${s.listen}`),
       h('h3', {}, 'Bridges'),
-      bs.length ? h('ul', { class: 'plain' }, bs.map((b) => h('li', {}, h('a', { href: '#/routing', onclick: (ev) => { ev.preventDefault(); sel = { kind: b.kind, name: b.name }; draw(); showBridge(b); } }, b.name), ' ', h('span', { class: 'muted' }, KIND_NAMES[b.kind]), ' — ', b.members.filter((m) => memberSystem(m) === s.name).join(', ')))) : h('p', { class: 'muted' }, 'In no bridge.'));
+      bs.length ? h('ul', { class: 'plain' }, bs.map((b) => h('li', {}, h('a', { href: '#/routing', onclick: (ev) => { ev.preventDefault(); sel = { kind: b.kind, name: b.name }; draw(); showBridge(b); } }, bridgeTitle(b)), ' ', h('span', { class: 'muted' }, KIND_NAMES[b.kind]), ' — ', b.members.filter((m) => memberSystem(m) === s.name).join(', ')))) : h('p', { class: 'muted' }, 'In no bridge.'));
   }
 
   async function showBridge(b) {
     const warn = S.warnings.filter((w) => w.message.includes(b.name));
-    const head = [h('h2', {}, b.name, h('span', { class: 'badge info' }, KIND_NAMES[b.kind] || b.kind)), warn.map((w) => h('div', { class: 'msg ' + (w.kind === 'loop' || w.kind === 'codec' ? 'bad' : 'warn') }, w.message))];
+    const head = [h('h2', {}, bridgeTitle(b), h('span', { class: 'badge info' }, KIND_NAMES[b.kind] || b.kind)), warn.map((w) => h('div', { class: 'msg ' + (w.kind === 'loop' || w.kind === 'codec' ? 'bad' : 'warn') }, w.message))];
     if (!can('admin')) {
       replace(side, head, h('h3', {}, 'Members'), h('ul', { class: 'plain' }, b.members.map((m) => h('li', { class: 'mono' }, m))), h('p', { class: 'muted' }, 'Admins can edit bridges.'));
       return;
