@@ -794,7 +794,7 @@ async fn event_stream(d: St, p: Option<Principal>, token: Option<String>, mut ws
                     }
                     serde_json::to_string(&*e).unwrap_or_default()
                 }
-                Ok(e) if guest && !matches!(e.kind, "call_start" | "call_end" | "config") => continue,
+                Ok(e) if guest && !matches!(e.kind, "call_start" | "call_signal" | "call_end" | "config") => continue,
                 Ok(e) if guest && e.kind == "config" => json!({ "kind": "config", "data": null }).to_string(),
                 Ok(e) if guest => {
                     let mut v = serde_json::to_value(&*e).unwrap_or_default();

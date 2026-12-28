@@ -577,7 +577,7 @@ async fn play(name: &str, set: &Settings, a: &Announcement, enc: &mut dyn olu_co
             let mut f = f.clone();
             f.seq = seq as u8;
             f.stream_id = *sid;
-            if to_router.send(RouterMsg { system: name.to_string(), frame: f, bridge: Some(b.clone()) }).await.is_err() {
+            if to_router.send(RouterMsg { system: name.to_string(), frame: f, bridge: Some(b.clone()), rssi_dbm: None }).await.is_err() {
                 return Err("router stopped".into());
             }
             bump(status, name, |s| s.tx_packets += 1);

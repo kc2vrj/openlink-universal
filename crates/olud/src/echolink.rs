@@ -890,6 +890,7 @@ fn record_over(status: &Shared, system: &str, over: &mut Option<(u32, Instant)>,
         call_type: "group".into(),
         stream_id: f.stream_id,
         duration_ms: None,
+        rssi_dbm: None,
     });
 }
 

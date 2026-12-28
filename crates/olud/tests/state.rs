@@ -194,6 +194,43 @@ repeat = true
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A repeater's own signal readings go with its call: live, averaged at the end, and kept over a
+/// restart. A hotspot that sends none (zeros) shows none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeaters_signal_strength_goes_with_its_call() {
+    let dir = std::env::temp_dir().join(format!("olu-signal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cfg = format!(
+        "version = 1\n[global]\ndata_dir = \"{}\"\n[api]\nenabled = false\n[[system]]\nname = \"M\"\nmode = \"master\"\nlisten = \"127.0.0.1:0\"\npassphrase = \"pw\"\nrepeat = true\n",
+        dir.display()
+    );
+    let h = olud::start(olu_config::Config::from_toml(&cfg).unwrap()).await.unwrap();
+    let mut events = h.status.read().unwrap().bus.subscribe();
+    let a = Repeater::connect(3_100_001, h.addrs["M"], "pw").await;
+    let mut frames = call(3_100_001, 9, false, 77);
+    for (i, f) in frames.iter_mut().enumerate() {
+        f.rssi = Some(if i % 2 == 0 { 80 } else { 90 });
+    }
+    a.send_call(&frames).await;
+    a.send_call(&call(3_100_001, 9, true, 78)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let read = |st: &olud::status::Status| st.last_heard.iter().map(|h| (h.stream_id, h.rssi_dbm)).collect::<Vec<_>>();
+    assert_eq!(read(&h.status.read().unwrap()), [(78, None), (77, Some(-85))]);
+    let mut live = vec![];
+    while let Ok(e) = events.try_recv() {
+        if matches!(e.kind, "call_start" | "call_signal" | "call_end") {
+            live.push((e.kind, e.data["stream_id"].as_u64().unwrap(), e.data["rssi_dbm"].as_i64()));
+        }
+    }
+    assert_eq!(live[..2], [("call_start", 77, None), ("call_signal", 77, Some(-80))]);
+    assert!(live.contains(&("call_end", 77, Some(-85))) && live.contains(&("call_end", 78, None)), "{live:?}");
+    h.stop().await;
+    let h = olud::start(olu_config::Config::from_toml(&cfg).unwrap()).await.unwrap();
+    assert_eq!(read(&h.status.read().unwrap()), [(78, None), (77, Some(-85))]);
+    h.stop().await;
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A save whose caller goes away right after it starts (a browser that drops the request) still
 /// finishes: the new configuration runs and is on disk, and the old engine is not left stopped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

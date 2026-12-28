@@ -163,6 +163,10 @@ function table(cols, rows, empty) {
   }
   return h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.endsWith('#') ? 'num' : '' }, c.replace(/#$/, ''))))), tb);
 }
+/// How strongly the caller's repeater or hotspot received them, where it measures that.
+function signal(hd) {
+  return typeof hd.rssi_dbm === 'number' ? h('span', { class: 'rssi', title: 'Signal at the repeater or hotspot (closer to 0 is stronger)' }, `${hd.rssi_dbm} dBm`.replace('-', '−')) : null;
+}
 function heardRows(list, live) {
   return list.map((hd) => h('tr', {},
     h('td', { class: 'nowrap' }, clock(hd.time_unix_ms)),
@@ -171,9 +175,10 @@ function heardRows(list, live) {
     h('td', { class: 'mono' }, who(hd, 'src')),
     h('td', { class: 'mono' }, who(hd, 'dst')),
     h('td', { class: 'nowrap' }, where(hd)),
+    h('td', { class: 'num nowrap' }, signal(hd)),
     h('td', { class: 'num nowrap' + (hd.duration_ms === null ? ' live-call' : '') }, hd.duration_ms === null ? (live ? dur(Date.now() - hd.time_unix_ms) : 'on air') : dur(hd.duration_ms))));
 }
-const HEARD_COLS = ['Time', 'Mode', 'System', 'From', 'To', 'Where', 'Length#'];
+const HEARD_COLS = ['Time', 'Mode', 'System', 'From', 'To', 'Where', 'Signal#', 'Length#'];
 const activeCalls = () => S.heard.filter((x) => x.duration_ms === null && Date.now() - x.time_unix_ms < 600000);
 
 // ---------- live data ----------
@@ -209,8 +214,13 @@ function connect() {
       case 'call_start': S.heard.unshift(e.data); if (S.heard.length > 200) S.heard.pop(); refresh(); break;
       case 'call_end': {
         const x = S.heard.find((c) => c.stream_id === e.data.stream_id && c.system === e.data.system && c.protocol === e.data.protocol);
-        if (x) x.duration_ms = e.data.duration_ms; else S.heard.unshift(e.data);
+        if (x) Object.assign(x, e.data); else S.heard.unshift(e.data);
         refresh(); break;
+      }
+      case 'call_signal': {
+        const x = S.heard.find((c) => c.stream_id === e.data.stream_id && c.system === e.data.system && c.protocol === e.data.protocol);
+        if (x) { x.rssi_dbm = e.data.rssi_dbm; refresh(); }
+        break;
       }
       case 'systems': S.systems = e.data; refresh(); break;
       case 'log': S.logs.push(e.data); if (S.logs.length > 2000) S.logs.shift(); S.logSeq = e.data.seq; if (S.page && S.page.onLog) S.page.onLog(e.data); break;
@@ -517,7 +527,7 @@ function pageDashboard(main) {
       return live.map((x) => h('div', { class: 'talker' },
         h('div', { class: 'onair' }, 'ON AIR'),
         h('div', { class: 'who-big' }, who(x, 'src') || 'unknown', x.src_name ? h('span', { class: 'fname' }, ' ' + x.src_name) : null),
-        h('div', { class: 'what' }, protoBadge(x.protocol), ' ', callWhere(x), ' · via ', x.system),
+        h('div', { class: 'what' }, protoBadge(x.protocol), ' ', callWhere(x), ' · via ', x.system, signal(x) ? [' · ', signal(x)] : null),
         x.bridged.length ? h('div', { class: 'what muted' }, '→ also on ', x.bridged.join(', ')) : null,
         h('div', { class: 'timer' }, dur(Date.now() - x.time_unix_ms))));
     }
@@ -566,7 +576,7 @@ function pageDashboard(main) {
     if (!list.length) return h('p', { class: 'muted' }, 'No calls heard since the server started.');
     return h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, list.map((x) => h('tr', {},
       h('td', { class: 'nowrap muted', title: dateTime(x.time_unix_ms) }, ago(x.time_unix_ms)),
-      h('td', {}, h('strong', { class: 'mono' }, who(x, 'src')), x.src_name ? h('span', { class: 'muted' }, ' ' + x.src_name) : null, h('div', { class: 'muted small' }, protoBadge(x.protocol), ' ', callWhere(x), x.bridged.length ? h('span', { class: 'via' }, ' → ' + x.bridged.join(', ')) : '')),
+      h('td', {}, h('strong', { class: 'mono' }, who(x, 'src')), x.src_name ? h('span', { class: 'muted' }, ' ' + x.src_name) : null, h('div', { class: 'muted small' }, protoBadge(x.protocol), ' ', callWhere(x), signal(x) ? [' · ', signal(x)] : null, x.bridged.length ? h('span', { class: 'via' }, ' → ' + x.bridged.join(', ')) : '')),
       h('td', { class: 'num nowrap' }, x.duration_ms === null ? h('span', { class: 'badge ok' }, 'on air') : dur(x.duration_ms)))))));
   }
 

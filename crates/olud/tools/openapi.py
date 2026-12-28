@@ -35,7 +35,7 @@ P = {
  "/api/v1/auth/password": [("post", R, "Change one's own password (ends the user's sessions).", {"type": "object", "required": ["old", "new"], "properties": {"old": {"type": "string"}, "new": {"type": "string", "minLength": 10}}}, obj, [])],
  "/api/v1/systems": [("get", R, "Every running system: mode, state, counters, peers or linked clients.", None, obj, [])],
  "/api/v1/systems/{name}/enabled": [("put", O, "Enable or disable a system: saved to the configuration file and applied (every system restarts briefly).", {"type": "object", "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}}}, report, ["name"])],
- "/api/v1/lastheard": [("get", R, "The last 200 calls, newest first; duration_ms is null while a call is in progress.", None, arr, [])],
+ "/api/v1/lastheard": [("get", R, "The last 200 calls, newest first; duration_ms is null while a call is in progress. rssi_dbm is how strongly the repeater or hotspot received a DMR caller, where it measures that: the last second during the call, then the average.", None, arr, [])],
  "/api/v1/positions": [("get", R, "Where listed stations last reported they were, within the hour (global.dprs.show_on_map).", None, arr, [])],
  "/api/v1/calls/active": [("get", R, "Calls in progress.", None, arr, [])],
  "/api/v1/bridges": [("get", R, "Live DMR bridges: each rule with its current activation. Other modes' bridges are in /api/v1/topology.", None, obj, [])],
@@ -45,7 +45,7 @@ P = {
  "/api/v1/logs": [("get", R, "Recent log lines (INFO and above kept, 2000 lines).", None, arr, [("since", "query", "integer", "Only lines after this seq."), ("level", "query", "string", "error, warn or info (default)."), ("limit", "query", "integer", "At most this many (default 500).")])],
  "/api/v1/warnings": [("get", R, "Bridge loops, missing codecs, members that carry nothing, an exposed API, systems in error, settings waiting for a restart.", None, arr, [])],
  "/api/v1/routes/test": [("post", R, "Where a call would go. Sends nothing. DMR uses the live rules; other modes their bridges.", {"type": "object", "required": ["system"], "properties": {"system": {"type": "string"}, "tg": {"type": "integer", "description": "DMR talkgroup."}, "slot": {"type": "integer", "enum": [1, 2]}, "room": {"type": "string", "description": "Module or room; empty for single-room systems."}}}, obj, [])],
- "/api/v1/events": [("get", R, "WebSocket. Messages are JSON {seq, time_unix_ms, kind, data}; kind is hello, call_start, call_end, systems (on change, at most every 2 s), log, config, audit (admins only) or lagged. Browsers authenticate with the session cookie (same origin only); other clients with ?token= or a bearer header.", None, obj, [("token", "query", "string", "Session or API token.")])],
+ "/api/v1/events": [("get", R, "WebSocket. Messages are JSON {seq, time_unix_ms, kind, data}; kind is hello, call_start, call_signal (a DMR call's strength, at most once a second), call_end, systems (on change, at most every 2 s), log, config, audit (admins only) or lagged. Browsers authenticate with the session cookie (same origin only); other clients with ?token= or a bearer header.", None, obj, [("token", "query", "string", "Session or API token.")])],
  "/api/v1/config": [
    ("get", A, "The configuration file's text, path, and settings waiting for a restart.", None, obj, []),
    ("put", A, "Replace the configuration: checked, backed up, written atomically and applied; on failure the previous one is restored.", text, report, [])],

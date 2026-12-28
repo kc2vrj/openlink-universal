@@ -860,7 +860,7 @@ pub(crate) async fn task(name: String, mut engine: Engine, set: Settings, regist
                         let Some(mut f) = frames.pop_front() else { break };
                         f.seq = seq;
                         seq = seq.wrapping_add(1);
-                        if to_router.try_send(RouterMsg { system: name.clone(), frame: f, bridge: None }).is_err() {
+                        if to_router.try_send(RouterMsg { system: name.clone(), frame: f, bridge: None, rssi_dbm: None }).is_err() {
                             bump(&status, &name, |s| s.dropped_queue_full += 1);
                         } else {
                             bump(&status, &name, |s| s.tx_packets += 1);

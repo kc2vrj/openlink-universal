@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DMR calls show how strongly the repeater or hotspot received them, in dBm, where it measures that:
+  live on the dashboard, then the call's average (`rssi_dbm` in the API, `call_signal` events).
 - Added an MCP server at `/mcp`, off by default: talkgroups, reflectors, connected stations and radio settings to look up,
   and, with an access token, changes to what the new MCP page marks editable. See `docs/mcp.md`. An
   older olud refuses a configuration with an `[mcp]` section.

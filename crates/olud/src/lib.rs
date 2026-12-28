@@ -46,6 +46,7 @@ mod pass;
 mod remote;
 mod xcode;
 mod ysf;
+mod signal;
 pub mod status;
 
 use anyhow::{Context, Result};
@@ -83,6 +84,8 @@ pub(crate) struct RouterMsg {
     /// A built-in system's call into this bridge (announcements), rather than through the
     /// bridges whose rules match it.
     pub(crate) bridge: Option<String>,
+    /// How strongly one of our own repeaters or hotspots received this frame.
+    pub(crate) rssi_dbm: Option<i16>,
 }
 
 /// A running daemon.
@@ -363,7 +366,8 @@ async fn system_task(
                     if let (Some(tap), Some(from)) = (&mut dprs, ingress) {
                         tap.receive(&machine, from, &frame);
                     }
-                    if to_router.try_send(RouterMsg { system: name.clone(), frame, bridge: None }).is_err() {
+                    let rssi_dbm = if matches!(machine, Machine::Master(_)) { signal::rssi_dbm(&frame) } else { None };
+                    if to_router.try_send(RouterMsg { system: name.clone(), frame, bridge: None, rssi_dbm }).is_err() {
                         bump(&status, &name, |s| s.dropped_queue_full += 1);
                     }
                 }
@@ -499,8 +503,10 @@ async fn router_task(
     let mut outboxes: HashMap<String, mpsc::Sender<Dmrd>> = HashMap::new();
     let mut ticker = tokio::time::interval(Duration::from_secs(1));
     let mut gate = overload::StreamGate::default();
+    let mut meters = signal::Meters::default();
     publish_bridges(&router, &status);
     loop {
+        let mut strength = None;
         tokio::select! {
             // Changes first: a system joins before any frame for it is routed.
             biased;
@@ -526,6 +532,9 @@ async fn router_task(
             }
             Some(m) = rx.recv() => {
                 let now = Instant::now();
+                if let Some(dbm) = m.rssi_dbm {
+                    strength = meters.frame(&m.system, m.frame.stream_id, dbm, now).map(|dbm| (m.system.clone(), m.frame.stream_id, dbm));
+                }
                 let routed = match &m.bridge {
                     Some(b) => router.route_into(&m.system, b, &m.frame, now),
                     None => router.route(&m.system, &m.frame, now),
@@ -541,11 +550,12 @@ async fn router_task(
                 let now = Instant::now();
                 router.tick(now);
                 gate.tick(now);
+                meters.tick(now);
             }
             r = shutdown.changed() => if r.is_err() || *shutdown.borrow() { return },
         }
         let events = router.take_events();
-        if events.is_empty() {
+        if events.is_empty() && strength.is_none() {
             continue;
         }
         let mut changed = false;
@@ -569,10 +579,14 @@ async fn router_task(
                             call_type: format!("{call_type:?}").to_lowercase(),
                             stream_id: *stream_id,
                             duration_ms: None,
+                            rssi_dbm: None,
                         });
                     }
                     RouterEvent::CallEnd { system, stream_id, duration_ms, .. } => {
                         tracing::info!(%system, stream_id, duration_ms, "call end");
+                        if let Some(dbm) = meters.end(system, *stream_id) {
+                            st.signal(system, *stream_id, dbm);
+                        }
                         st.end_heard("dmr", system, *stream_id, *duration_ms);
                     }
                     RouterEvent::RuleChanged { .. } => {
@@ -581,6 +595,9 @@ async fn router_task(
                     }
                     other => tracing::info!(event = ?other),
                 }
+            }
+            if let Some((system, stream_id, dbm)) = strength {
+                st.signal(&system, stream_id, dbm);
             }
         }
         if changed {

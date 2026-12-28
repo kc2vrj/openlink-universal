@@ -95,6 +95,7 @@ pub(crate) async fn router_task<F: BridgeFrame + Send + 'static>(
                         call_type: "group".into(),
                         stream_id: *stream_id,
                         duration_ms: None,
+                        rssi_dbm: None,
                     });
                 }
                 BridgeEvent::CallEnd { system, stream_id, duration_ms, .. } => {

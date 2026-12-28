@@ -76,6 +76,10 @@ pub struct LastHeard {
     pub call_type: String,
     pub stream_id: u32,
     pub duration_ms: Option<u64>,
+    /// How strongly the repeater or hotspot received the caller, in dBm: the last second while the
+    /// call is on air, then its average. Only DMR repeaters and hotspots that measure it send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rssi_dbm: Option<i16>,
 }
 
 /// Something that happened, for the API's event stream.
@@ -84,7 +88,7 @@ pub struct ApiEvent {
     /// Increasing; a gap means the listener fell behind and missed events.
     pub seq: u64,
     pub time_unix_ms: u128,
-    /// "call_start", "call_end", "log", "audit", "config", "systems".
+    /// "call_start", "call_signal", "call_end", "log", "audit", "config", "systems".
     pub kind: &'static str,
     pub data: serde_json::Value,
 }
@@ -201,6 +205,16 @@ impl Status {
         }
     }
 
+    /// How strongly a DMR call on air is being received.
+    pub fn signal(&mut self, system: &str, stream_id: u32, rssi_dbm: i16) {
+        if let Some(h) = self.last_heard.iter_mut().find(|h| h.protocol == "dmr" && h.stream_id == stream_id && h.system == system && h.duration_ms.is_none()) {
+            if h.rssi_dbm != Some(rssi_dbm) {
+                h.rssi_dbm = Some(rssi_dbm);
+                self.bus.emit("call_signal", serde_json::json!({ "protocol": "dmr", "system": system, "stream_id": stream_id, "rssi_dbm": rssi_dbm }));
+            }
+        }
+    }
+
     /// A call ended: record its length.
     pub fn end_heard(&mut self, protocol: &str, system: &str, stream_id: u32, duration_ms: u64) {
         if let Some(h) = self.last_heard.iter_mut().find(|h| h.protocol == protocol && h.stream_id == stream_id && h.system == system) {
@@ -248,6 +262,7 @@ pub mod persist {
                     call_type: s(x, "call_type").unwrap_or_default(),
                     stream_id: n(x, "stream_id") as u32,
                     duration_ms: Some(x["duration_ms"].as_u64().unwrap_or(0)),
+                    rssi_dbm: x["rssi_dbm"].as_i64().and_then(|r| i16::try_from(r).ok()),
                 })
             })
             .take(super::LAST_HEARD_CAP)

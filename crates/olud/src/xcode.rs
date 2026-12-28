@@ -1181,7 +1181,7 @@ pub(crate) async fn task(name: String, mut xc: Transcoder, legs: Wired, status: 
                 Emit::Dmr(frame) => match &dmr_tx {
                     Some(t) => {
                         let (stream, last) = (frame.stream_id, frame.is_terminator());
-                        gate.send(t, "dmr", stream, last, crate::RouterMsg { system: system.clone(), frame, bridge: None }, now)
+                        gate.send(t, "dmr", stream, last, crate::RouterMsg { system: system.clone(), frame, bridge: None, rssi_dbm: None }, now)
                     }
                     None => Sent::Closed,
                 },
