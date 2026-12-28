@@ -964,13 +964,23 @@ async fn item_get(State(d): State<St>, h: HeaderMap, Path((kind, name)): Path<(S
     found.map(|t| Json(json!(t))).ok_or_else(|| err(StatusCode::NOT_FOUND, format!("no {kind} {name}")))
 }
 
-async fn item_put(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Path((kind, name)): Path<(String, String)>, Json(body): Json<Value>) -> R {
+async fn item_put(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Path((kind, name)): Path<(String, String)>, Json(mut body): Json<Value>) -> R {
     let p = need(&d, &h, Role::Admin, true)?;
     kind_ok(&kind)?;
-    let table = json_table(&name, body).map_err(|e| err(StatusCode::BAD_REQUEST, e))?;
-    let (k, n) = (kind.clone(), name.clone());
+    // A bridge can take a new name in the same change.
+    let new = match body.as_object_mut().and_then(|o| o.remove("rename_to")) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(_)) if kind == "system" => return Err(err(StatusCode::BAD_REQUEST, "rename a system with /api/v1/systems/{name}/rename")),
+        Some(Value::String(n)) => Some(n.trim().to_string()),
+        Some(_) => return Err(err(StatusCode::BAD_REQUEST, "rename_to must be text")),
+    };
+    let table = json_table(new.as_deref().unwrap_or(&name), body).map_err(|e| err(StatusCode::BAD_REQUEST, e))?;
+    let (k, mut n, to) = (kind.clone(), name.clone(), new.clone());
     let r = d
         .edit(move |doc| {
+            if let Some(to) = &to {
+                n = crate::rename::rename_bridge(doc, &k, &n, to)?;
+            }
             let mut table = table;
             if let Some(t) = find_table(doc, &k, &n) {
                 // Keep it, and its [[kind.rule]] sub-tables, where it was in the file: the
@@ -986,7 +996,8 @@ async fn item_put(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInf
             Ok(())
         })
         .await;
-    d.audit.record(&p.name, &client(&ci), &format!("put {kind}"), &name, r.is_ok(), &change_detail(&r));
+    let r = renamed(&d, &kind, &name, new.as_deref(), r);
+    d.audit.record(&p.name, &client(&ci), &format!("put {kind}"), &rename_note(&name, new.as_deref()), r.is_ok(), &change_detail(&r));
     r.map(|rep| Json(json!(rep))).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))
 }
 
@@ -1794,12 +1805,51 @@ async fn tg_add(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<
     r.map(|rep| Json(json!(rep))).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))
 }
 
-async fn tg_put(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Path(name): Path<String>, Json(t): Json<crate::talkgroups::Talkgroup>) -> R {
+#[derive(Deserialize)]
+struct ChangeTg {
+    /// A new name for it.
+    #[serde(default)]
+    rename_to: Option<String>,
+    #[serde(flatten)]
+    tg: crate::talkgroups::Talkgroup,
+}
+
+async fn tg_put(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Path(name): Path<String>, Json(q): Json<ChangeTg>) -> R {
     let p = need(&d, &h, Role::Admin, true)?;
     let n = name.clone();
-    let r = d.edit(move |doc| crate::talkgroups::put(doc, &n, &t, false)).await;
-    d.audit.record(&p.name, &client(&ci), "change talkgroup", &name, r.is_ok(), audit_result(&r));
+    let new = q.rename_to.clone();
+    let r = d
+        .edit(move |doc| {
+            let n = match &q.rename_to {
+                Some(new) => crate::rename::rename_bridge(doc, "bridge", &n, new)?,
+                None => n,
+            };
+            crate::talkgroups::put(doc, &n, &q.tg, false)
+        })
+        .await;
+    let r = renamed(&d, "bridge", &name, new.as_deref(), r);
+    d.audit.record(&p.name, &client(&ci), "change talkgroup", &rename_note(&name, new.as_deref()), r.is_ok(), audit_result(&r));
     r.map(|rep| Json(json!(rep))).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))
+}
+
+/// After a bridge was renamed: the announcements read into a talkgroup follow it. They are kept
+/// outside the configuration, so a failure there is a warning.
+fn renamed(d: &Daemon, kind: &str, old: &str, new: Option<&str>, r: std::result::Result<crate::control::Report, String>) -> std::result::Result<crate::control::Report, String> {
+    let mut rep = r?;
+    if let Some(new) = new.map(str::trim).filter(|n| kind == "bridge" && *n != old) {
+        if let Err(e) = ann_store(d).rename_bridge(old, new) {
+            rep.warnings.push(format!("announcements for {old} could not be saved under its new name: {e}"));
+        }
+    }
+    Ok(rep)
+}
+
+/// "OLD", or "OLD to NEW" for a rename.
+fn rename_note(old: &str, new: Option<&str>) -> String {
+    match new.map(str::trim) {
+        Some(n) if n != old => format!("{old} to {n}"),
+        _ => old.to_string(),
+    }
 }
 
 async fn tg_delete(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Path(name): Path<String>) -> R {

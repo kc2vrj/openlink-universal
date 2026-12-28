@@ -119,7 +119,7 @@ fn rule(system: &str, ts: u8, tgid: u32) -> toml_edit::Table {
 }
 
 /// A cross bridge name from a talkgroup's name.
-fn cross_name(bridge: &str) -> String {
+pub(crate) fn cross_name(bridge: &str) -> String {
     let n: String = bridge.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
     format!("{n}-XC")
 }

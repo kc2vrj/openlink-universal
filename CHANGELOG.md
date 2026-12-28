@@ -5,6 +5,10 @@
 - Added an MCP server at `/mcp`, off by default: talkgroups, reflectors, connected stations and radio settings to look up,
   and, with an access token, changes to what the new MCP page marks editable. See `docs/mcp.md`. An
   older olud refuses a configuration with an `[mcp]` section.
+- Talkgroups and bridges can be renamed on the Talkgroups and Routing pages (`rename_to` over the
+  API). A talkgroup's cross bridge, announcements and MCP mark follow it. Renaming a cross bridge
+  restarts only that bridge.
+- A new weather area's talkgroup goes on both slots of the masters by default.
 - Added opt-in D-STAR GPS-A forwarding to APRS-IS from selected direct RF gateways.
 - The same gate sends M17 positions (GNSS data in the META field, specification version 2), YSF
   positions (V/D voice data channel) and DMR positions (GPS Info in embedded signalling).

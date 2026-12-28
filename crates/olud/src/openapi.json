@@ -235,8 +235,14 @@
        "application/json": {
         "schema": {
          "type": "object",
-         "required": ["available"],
-         "properties": { "available": { "type": "boolean" } }
+         "required": [
+          "available"
+         ],
+         "properties": {
+          "available": {
+           "type": "boolean"
+          }
+         }
         }
        }
       }
@@ -247,26 +253,44 @@
     "summary": "Create the first administrator and set a session cookie",
     "description": "Requires a one-time setup code from the daemon service log and HTTPS or a direct loopback connection without trusted proxies.",
     "x-olu-role": "public",
+    "responses": {
+     "200": {
+      "description": "Administrator created and signed in"
+     },
+     "400": {
+      "description": "Invalid account data"
+     },
+     "403": {
+      "description": "Setup unavailable or code invalid"
+     }
+    },
     "requestBody": {
      "required": true,
      "content": {
       "application/json": {
        "schema": {
         "type": "object",
-        "required": ["name", "password", "code"],
+        "required": [
+         "name",
+         "password",
+         "code"
+        ],
         "properties": {
-         "name": { "type": "string" },
-         "password": { "type": "string", "format": "password" },
-         "code": { "type": "string", "format": "password" }
+         "name": {
+          "type": "string"
+         },
+         "password": {
+          "type": "string",
+          "format": "password"
+         },
+         "code": {
+          "type": "string",
+          "format": "password"
+         }
         }
        }
       }
      }
-    },
-    "responses": {
-     "200": { "description": "Administrator created and signed in" },
-     "400": { "description": "Invalid account data" },
-     "403": { "description": "Setup unavailable or code invalid" }
     }
    }
   },
@@ -1309,7 +1333,7 @@
    },
    "put": {
     "summary": "Add or replace that table (fields as in the configuration file) and apply",
-    "description": "Add or replace that table (fields as in the configuration file) and apply. Comments elsewhere in the file are kept. Role: admin.",
+    "description": "Add or replace that table (fields as in the configuration file) and apply. Comments elsewhere in the file are kept. For a bridge of any kind, rename_to gives it a new name in the same change; what joins it follows. Role: admin.",
     "x-olu-role": "admin",
     "responses": {
      "200": {
@@ -2263,32 +2287,6 @@
    "get": {
     "summary": "Look up NWS zones by place or ZIP code",
     "x-olu-role": "admin",
-    "security": [
-     {
-      "bearer": []
-     },
-     {
-      "cookie": []
-     }
-    ],
-    "parameters": [
-     {
-      "name": "q",
-      "in": "query",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "name": "system",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
     "responses": {
      "200": {
       "description": "OK",
@@ -2310,13 +2308,25 @@
        }
       }
      }
-    }
-   }
-  },
-  "/api/v1/weather/pbx/trunks": {
-   "get": {
-    "summary": "List PBX system and trunk names for the Weather editor",
-    "x-olu-role": "admin",
+    },
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "system",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "security": [
      {
       "bearer": []
@@ -2324,7 +2334,13 @@
      {
       "cookie": []
      }
-    ],
+    ]
+   }
+  },
+  "/api/v1/weather/pbx/trunks": {
+   "get": {
+    "summary": "List PBX system and trunk names for the Weather editor",
+    "x-olu-role": "admin",
     "responses": {
      "200": {
       "description": "OK",
@@ -2361,13 +2377,7 @@
        }
       }
      }
-    }
-   }
-  },
-  "/api/v1/weather/{system}": {
-   "put": {
-    "summary": "Replace the weather areas and update their DMR bridges",
-    "x-olu-role": "admin",
+    },
     "security": [
      {
       "bearer": []
@@ -2375,7 +2385,35 @@
      {
       "cookie": []
      }
-    ],
+    ]
+   }
+  },
+  "/api/v1/weather/{system}": {
+   "put": {
+    "summary": "Replace the weather areas and update their DMR bridges",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Report"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
     "parameters": [
      {
       "name": "system",
@@ -2496,13 +2534,36 @@
       }
      }
     },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/weather/{system}/test-call": {
+   "post": {
+    "summary": "Place an audited test call to a saved weather destination",
+    "description": "The response streams whitespace while the call runs and ends with the JSON result.",
+    "x-olu-role": "admin",
     "responses": {
      "200": {
       "description": "OK",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Report"
+         "type": "object",
+         "required": [
+          "result"
+         ],
+         "properties": {
+          "result": {
+           "type": "string"
+          }
+         }
         }
        }
       }
@@ -2517,22 +2578,7 @@
        }
       }
      }
-    }
-   }
-  },
-  "/api/v1/weather/{system}/test-call": {
-   "post": {
-    "summary": "Place an audited test call to a saved weather destination",
-    "description": "The response streams whitespace while the call runs and ends with the JSON result.",
-    "x-olu-role": "admin",
-    "security": [
-     {
-      "bearer": []
-     },
-     {
-      "cookie": []
-     }
-    ],
+    },
     "parameters": [
      {
       "name": "system",
@@ -2567,21 +2613,27 @@
       }
      }
     },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/systems/{name}/rename": {
+   "post": {
+    "summary": "Rename a system and references to it",
+    "x-olu-role": "admin",
     "responses": {
      "200": {
       "description": "OK",
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "required": [
-          "result"
-         ],
-         "properties": {
-          "result": {
-           "type": "string"
-          }
-         }
+         "type": "object"
         }
        }
       }
@@ -2596,303 +2648,35 @@
        }
       }
      }
-    }
-   }
-  },
-  "/api/v1/systems/{name}/rename": {
-   "post": {
-    "summary": "Rename a system and references to it",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/openbridge": {
-   "get": {
-    "summary": "List OpenBridge systems",
-    "x-olu-role": "readonly",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "post": {
-    "summary": "Add an OpenBridge system",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/openbridge/{name}": {
-   "put": {
-    "summary": "Update an OpenBridge system",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "delete": {
-    "summary": "Remove an OpenBridge system",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/ipsc": {
-   "get": {
-    "summary": "List IPSC systems",
-    "x-olu-role": "readonly",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "post": {
-    "summary": "Add an IPSC system",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/ipsc/{name}": {
-   "put": {
-    "summary": "Update an IPSC system",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "delete": {
-    "summary": "Remove an IPSC system",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/reflectors": {
-   "get": {
-    "summary": "List reflectors",
-    "x-olu-role": "readonly",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "post": {
-    "summary": "Add a reflector",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["kind"], "properties": {"kind": {"type": "string"}}}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/reflectors/{name}": {
-   "put": {
-    "summary": "Update a reflector",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "delete": {
-    "summary": "Remove a reflector",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/allstar": {
-   "get": {
-    "summary": "List AllStar systems",
-    "x-olu-role": "readonly",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "post": {
-    "summary": "Add an AllStar system",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/allstar/{name}": {
-   "put": {
-    "summary": "Update an AllStar system",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "delete": {
-    "summary": "Remove an AllStar system",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/allstar/{name}/link": {
-   "post": {
-    "summary": "Link to an AllStar node",
-    "x-olu-role": "operator",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["node"], "properties": {"node": {"type": "string"}}}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/allstar/{name}/link/{node}": {
-   "delete": {
-    "summary": "Disconnect an AllStar node",
-    "x-olu-role": "operator",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "node", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/allstar/{name}/keep/{node}": {
-   "delete": {
-    "summary": "Remove a kept AllStar link",
-    "x-olu-role": "operator",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "node", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/talkgroups": {
-   "get": {
-    "summary": "List talkgroups and bridge choices",
-    "x-olu-role": "readonly",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "post": {
-    "summary": "Add a talkgroup",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/talkgroups/{name}": {
-   "put": {
-    "summary": "Update a talkgroup",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "delete": {
-    "summary": "Remove a talkgroup",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/dstar/links": {
-   "get": {
-    "summary": "List configured D-STAR links",
-    "x-olu-role": "readonly",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "post": {
-    "summary": "Add a D-STAR link",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/dstar/links/{name}": {
-   "put": {
-    "summary": "Change a D-STAR link module",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["module"], "properties": {"module": {"type": "string"}}}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "delete": {
-    "summary": "Remove a D-STAR link",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/dstar/reflectors": {
-   "get": {
-    "summary": "Search D-STAR reflector directories",
-    "x-olu-role": "admin",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "q", "in": "query", "required": true, "schema": {"type": "string", "minLength": 2, "maxLength": 10}}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/announcements": {
-   "get": {
-    "summary": "List announcements",
-    "x-olu-role": "readonly",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "post": {
-    "summary": "Add an announcement",
-    "x-olu-role": "operator",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["name", "text", "bridges", "schedule"], "properties": {"name": {"type": "string"}, "text": {"type": "string"}, "bridges": {"type": "array", "items": {"type": "string"}}, "schedule": {"type": "object"}}}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/announcements/preview": {
-   "post": {
-    "summary": "Generate a WAV preview of an announcement",
-    "x-olu-role": "operator",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}}}},
-    "responses": {"200": {"description": "OK", "content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/announcements/{id}": {
-   "put": {
-    "summary": "Update an announcement",
-    "x-olu-role": "operator",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["name", "text", "bridges", "schedule"], "properties": {"name": {"type": "string"}, "text": {"type": "string"}, "bridges": {"type": "array", "items": {"type": "string"}}, "schedule": {"type": "object"}}}}}},
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   },
-   "delete": {
-    "summary": "Delete an announcement",
-    "x-olu-role": "operator",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/announcements/{id}/play": {
-   "post": {
-    "summary": "Queue an announcement",
-    "x-olu-role": "operator",
-    "security": [{"bearer": []}, {"cookie": []}],
-    "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
-    "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}
-   }
-  },
-  "/api/v1/keys": {
-   "get": {
-    "summary": "Project keys (names only, values masked)",
-    "description": "List key metadata from the dedicated api.keys_file. The file must be configured. Role: admin.",
-    "x-olu-role": "admin",
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
     "security": [
      {
       "bearer": []
@@ -2900,7 +2684,1714 @@
      {
       "cookie": []
      }
+    ]
+   }
+  },
+  "/api/v1/openbridge": {
+   "get": {
+    "summary": "List OpenBridge systems",
+    "x-olu-role": "readonly",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "post": {
+    "summary": "Add an OpenBridge system",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/openbridge/{name}": {
+   "put": {
+    "summary": "Update an OpenBridge system",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
     ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "delete": {
+    "summary": "Remove an OpenBridge system",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/ipsc": {
+   "get": {
+    "summary": "List IPSC systems",
+    "x-olu-role": "readonly",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "post": {
+    "summary": "Add an IPSC system",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/ipsc/{name}": {
+   "put": {
+    "summary": "Update an IPSC system",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "delete": {
+    "summary": "Remove an IPSC system",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/reflectors": {
+   "get": {
+    "summary": "List reflectors",
+    "x-olu-role": "readonly",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "post": {
+    "summary": "Add a reflector",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "kind"
+        ],
+        "properties": {
+         "kind": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/reflectors/{name}": {
+   "put": {
+    "summary": "Update a reflector",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "delete": {
+    "summary": "Remove a reflector",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/allstar": {
+   "get": {
+    "summary": "List AllStar systems",
+    "x-olu-role": "readonly",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "post": {
+    "summary": "Add an AllStar system",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/allstar/{name}": {
+   "put": {
+    "summary": "Update an AllStar system",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "delete": {
+    "summary": "Remove an AllStar system",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/allstar/{name}/link": {
+   "post": {
+    "summary": "Link to an AllStar node",
+    "x-olu-role": "operator",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "node"
+        ],
+        "properties": {
+         "node": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/allstar/{name}/link/{node}": {
+   "delete": {
+    "summary": "Disconnect an AllStar node",
+    "x-olu-role": "operator",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "node",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/allstar/{name}/keep/{node}": {
+   "delete": {
+    "summary": "Remove a kept AllStar link",
+    "x-olu-role": "operator",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "node",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/talkgroups": {
+   "get": {
+    "summary": "List talkgroups and bridge choices",
+    "x-olu-role": "readonly",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "post": {
+    "summary": "Add a talkgroup",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/talkgroups/{name}": {
+   "put": {
+    "summary": "Change a talkgroup: its number, the DMR systems and slots carrying it, and the other modes joined to it",
+    "description": "Change a talkgroup: its number, the DMR systems and slots carrying it, and the other modes joined to it. rename_to gives it a new name; its cross bridge and announcements follow. Role: admin.",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "tg",
+         "dmr"
+        ],
+        "properties": {
+         "tg": {
+          "type": "integer"
+         },
+         "dmr": {
+          "type": "array",
+          "items": {
+           "type": "object"
+          }
+         },
+         "others": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "rename_to": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "delete": {
+    "summary": "Remove a talkgroup",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/dstar/links": {
+   "get": {
+    "summary": "List configured D-STAR links",
+    "x-olu-role": "readonly",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "post": {
+    "summary": "Add a D-STAR link",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/dstar/links/{name}": {
+   "put": {
+    "summary": "Change a D-STAR link module",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "module"
+        ],
+        "properties": {
+         "module": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "delete": {
+    "summary": "Remove a D-STAR link",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/dstar/reflectors": {
+   "get": {
+    "summary": "Search D-STAR reflector directories",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 10
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/announcements": {
+   "get": {
+    "summary": "List announcements",
+    "x-olu-role": "readonly",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "post": {
+    "summary": "Add an announcement",
+    "x-olu-role": "operator",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name",
+         "text",
+         "bridges",
+         "schedule"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "text": {
+          "type": "string"
+         },
+         "bridges": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "schedule": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/announcements/preview": {
+   "post": {
+    "summary": "Generate a WAV preview of an announcement",
+    "x-olu-role": "operator",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "audio/wav": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "text"
+        ],
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/announcements/{id}": {
+   "put": {
+    "summary": "Update an announcement",
+    "x-olu-role": "operator",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name",
+         "text",
+         "bridges",
+         "schedule"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "text": {
+          "type": "string"
+         },
+         "bridges": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "schedule": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   },
+   "delete": {
+    "summary": "Delete an announcement",
+    "x-olu-role": "operator",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/announcements/{id}/play": {
+   "post": {
+    "summary": "Queue an announcement",
+    "x-olu-role": "operator",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/keys": {
+   "get": {
+    "summary": "Project keys (names only, values masked)",
+    "description": "List key metadata from the dedicated api.keys_file. The file must be configured. Role: admin.",
+    "x-olu-role": "admin",
     "responses": {
      "200": {
       "description": "OK",
@@ -2914,11 +4405,23 @@
            "items": {
             "type": "object",
             "properties": {
-             "name": { "type": "string" },
-             "source": { "type": "string" },
-             "description": { "type": "string", "nullable": true },
-             "set": { "type": "boolean" },
-             "masked": { "type": "string", "nullable": true }
+             "name": {
+              "type": "string"
+             },
+             "source": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string",
+              "nullable": true
+             },
+             "set": {
+              "type": "boolean"
+             },
+             "masked": {
+              "type": "string",
+              "nullable": true
+             }
             }
            }
           }
@@ -2937,12 +4440,7 @@
        }
       }
      }
-    }
-   },
-   "post": {
-    "summary": "Add a project key",
-    "description": "Add NAME=value to the dedicated api.keys_file. Role: admin.",
-    "x-olu-role": "admin",
+    },
     "security": [
      {
       "bearer": []
@@ -2950,7 +4448,34 @@
      {
       "cookie": []
      }
-    ],
+    ]
+   },
+   "post": {
+    "summary": "Add a project key",
+    "description": "Add NAME=value to the dedicated api.keys_file. Role: admin.",
+    "x-olu-role": "admin",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
     "requestBody": {
      "required": true,
      "content": {
@@ -2962,19 +4487,40 @@
          "value"
         ],
         "properties": {
-         "name": { "type": "string" },
-         "value": { "type": "string" }
+         "name": {
+          "type": "string"
+         },
+         "value": {
+          "type": "string"
+         }
         }
        }
       }
      }
     },
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
+   }
+  },
+  "/api/v1/keys/{name}": {
+   "patch": {
+    "summary": "Change a project key's value",
+    "description": "Role: admin.",
+    "x-olu-role": "admin",
     "responses": {
      "200": {
       "description": "OK",
       "content": {
        "application/json": {
-        "schema": { "type": "object" }
+        "schema": {
+         "type": "object"
+        }
        }
       }
      },
@@ -2988,28 +4534,15 @@
        }
       }
      }
-    }
-   }
-  },
-  "/api/v1/keys/{name}": {
-   "patch": {
-    "summary": "Change a project key's value",
-    "description": "Role: admin.",
-    "x-olu-role": "admin",
-    "security": [
-     {
-      "bearer": []
-     },
-     {
-      "cookie": []
-     }
-    ],
+    },
     "parameters": [
      {
       "name": "name",
       "in": "path",
       "required": true,
-      "schema": { "type": "string" }
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "requestBody": {
@@ -3022,37 +4555,14 @@
          "value"
         ],
         "properties": {
-         "value": { "type": "string" }
+         "value": {
+          "type": "string"
+         }
         }
        }
       }
      }
     },
-    "responses": {
-     "200": {
-      "description": "OK",
-      "content": {
-       "application/json": {
-        "schema": { "type": "object" }
-       }
-      }
-     },
-     "default": {
-      "description": "Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Error"
-        }
-       }
-      }
-     }
-    }
-   },
-   "delete": {
-    "summary": "Remove a project key",
-    "description": "Role: admin.",
-    "x-olu-role": "admin",
     "security": [
      {
       "bearer": []
@@ -3060,21 +4570,20 @@
      {
       "cookie": []
      }
-    ],
-    "parameters": [
-     {
-      "name": "name",
-      "in": "path",
-      "required": true,
-      "schema": { "type": "string" }
-     }
-    ],
+    ]
+   },
+   "delete": {
+    "summary": "Remove a project key",
+    "description": "Role: admin.",
+    "x-olu-role": "admin",
     "responses": {
      "200": {
       "description": "OK",
       "content": {
        "application/json": {
-        "schema": { "type": "object" }
+        "schema": {
+         "type": "object"
+        }
        }
       }
      },
@@ -3088,7 +4597,25 @@
        }
       }
      }
-    }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     },
+     {
+      "cookie": []
+     }
+    ]
    }
   },
   "/api/v1/mcp": {

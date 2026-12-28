@@ -97,7 +97,7 @@ a missing text-to-speech command, and a missing AMBE+2 encoder.
 talkgroup and slot. Saving changes the areas and the DMR bridges in one step:
 - an area's talkgroup joins the bridge that already carries it;
 - a talkgroup no bridge carries gets a new bridge ("NAME WX") with the systems ticked (the
-  masters by default), each on the slot chosen;
+  masters by default, on both slots), each on the slot or slots chosen;
 - a removed area's talkgroup loses the weather system, and a bridge left with no members goes;
 - two areas cannot share a talkgroup and slot (give one area several zones instead).
 `PUT /api/v1/weather/SYSTEM` does the same over the API; `GET /api/v1/weather/lookup?q=` searches.

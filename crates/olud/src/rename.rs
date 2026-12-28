@@ -1,4 +1,5 @@
-//! Renaming a system: its own name, and every bridge member and talkgroup rule that names it.
+//! Renaming a system (its own name, and every bridge member and talkgroup rule that names it) or
+//! a bridge (its own name, and the cross bridge that joins it).
 
 /// Tables whose `members` name systems ("SYSTEM" or "SYSTEM:..."; "bridge:..." names a
 /// talkgroup bridge).
@@ -98,9 +99,131 @@ pub fn rename_system(doc: &mut toml_edit::DocumentMut, old: &str, new: &str) -> 
     Ok(changed)
 }
 
+/// A bridge name as typed, trimmed: up to 64 characters, spaces allowed. A colon would read as
+/// the end of the name in a "bridge:NAME:TG" member.
+fn bridge_name(n: &str) -> Result<&str, String> {
+    let n = n.trim();
+    if n.is_empty() || n.chars().count() > 64 || n.chars().any(|c| c == ':' || c.is_control()) {
+        return Err("a bridge needs a name of 1 to 64 characters, without a colon".into());
+    }
+    Ok(n)
+}
+
+/// Rename the `kind` (bridge, cross_bridge, ...) called `old` to `new` in `doc`, with its MCP
+/// mark. For a talkgroup bridge, the cross bridge joined to it follows, and so does that one's
+/// own name where it was made from the talkgroup's. Returns the new name as stored. On an error
+/// `doc` is unchanged.
+pub fn rename_bridge(doc: &mut toml_edit::DocumentMut, kind: &str, old: &str, new: &str) -> Result<String, String> {
+    let what = if kind == "bridge" { "talkgroup bridge".to_string() } else { kind.replace('_', " ") };
+    let missing = || format!("no {what} called {old}");
+    let list = doc.get_mut(kind).and_then(|b| b.as_array_of_tables_mut()).ok_or_else(missing)?;
+    if !list.iter().any(|t| name_of(t) == Some(old)) {
+        return Err(missing());
+    }
+    if new == old {
+        return Ok(old.to_string());
+    }
+    let new = bridge_name(new)?;
+    if new != old && list.iter().any(|t| name_of(t) == Some(new)) {
+        return Err(format!("there is already a {what} called {new}"));
+    }
+    if let Some(v) = list.iter_mut().find(|t| name_of(t) == Some(old)).and_then(|t| t.get_mut("name")).and_then(|i| i.as_value_mut()) {
+        set_str(v, new);
+    }
+    let mut marks = crate::api::mcp::read_marks(doc);
+    if marks.remove(&format!("{kind}/{old}")) {
+        marks.insert(format!("{kind}/{new}"));
+        crate::api::mcp::write_marks(doc, &marks);
+    }
+    if kind != "bridge" {
+        return Ok(new.to_string());
+    }
+    let (auto, auto_new) = (crate::talkgroups::cross_name(old), crate::talkgroups::cross_name(new));
+    let mut follows = false;
+    if let Some(list) = doc.get_mut("cross_bridge").and_then(|b| b.as_array_of_tables_mut()) {
+        for x in list.iter_mut() {
+            let named = name_of(x) == Some(&auto);
+            for v in x.get_mut("members").and_then(|m| m.as_array_mut()).into_iter().flat_map(|m| m.iter_mut()) {
+                if let Some((_, tg)) = v.as_str().and_then(olu_config::split_conference_member).filter(|(n, _)| n == old) {
+                    set_str(v, &format!("bridge:{new}:{tg}"));
+                    follows |= named;
+                }
+            }
+        }
+        follows &= !list.iter().any(|t| name_of(t) == Some(&auto_new));
+    }
+    if follows {
+        rename_bridge(doc, "cross_bridge", &auto, &auto_new)?;
+    }
+    Ok(new.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BRIDGES: &str = r#"version = 1
+
+[mcp]
+editable = ["bridge/Club net", "cross_bridge/W0ABC Link", "cross_bridge/Other"]
+
+[[bridge]]
+name = "Club net" # weekly
+[[bridge.rule]]
+system = "M1"
+ts = 1
+
+[[bridge]]
+name = "Club"
+
+[[cross_bridge]]
+name = "Club-net-XC"
+members = ["bridge:Club net:3100", "XRF:E"] # all modes
+
+[[cross_bridge]]
+name = "W0ABC Link"
+members = ["bridge:Club:3101", "XRF:D"]
+"#;
+
+    #[test]
+    fn a_talkgroup_takes_its_cross_bridge_and_mark_along() {
+        let mut d: toml_edit::DocumentMut = BRIDGES.parse().unwrap();
+        assert_eq!(rename_bridge(&mut d, "bridge", "Club net", " Sunday net ").unwrap(), "Sunday net");
+        let t = d.to_string();
+        assert!(t.contains("name = \"Sunday net\" # weekly"), "{t}");
+        assert!(t.contains("name = \"Sunday-net-XC\""), "{t}");
+        assert!(t.contains("[\"bridge:Sunday net:3100\", \"XRF:E\"] # all modes"), "{t}");
+        assert!(t.contains("\"bridge:Club:3101\""), "another talkgroup is left alone: {t}");
+        let marks = crate::api::mcp::read_marks(&d);
+        assert!(marks.contains("bridge/Sunday net") && !marks.contains("bridge/Club net"), "{marks:?}");
+        // A cross bridge with a name of its own keeps it.
+        rename_bridge(&mut d, "bridge", "Club", "Friends").unwrap();
+        let t = d.to_string();
+        assert!(t.contains("name = \"W0ABC Link\"\nmembers = [\"bridge:Friends:3101\""), "{t}");
+    }
+
+    #[test]
+    fn a_cross_bridge_is_renamed_alone() {
+        let mut d: toml_edit::DocumentMut = BRIDGES.parse().unwrap();
+        rename_bridge(&mut d, "cross_bridge", "W0ABC Link", "New Link").unwrap();
+        let want = BRIDGES.replace("name = \"W0ABC Link\"", "name = \"New Link\"");
+        let marks = crate::api::mcp::read_marks(&d);
+        assert!(marks.contains("cross_bridge/New Link") && !marks.contains("cross_bridge/W0ABC Link"), "{marks:?}");
+        let rest = |t: &str| t[t.find("[[bridge]]").unwrap()..].to_string();
+        assert_eq!(rest(&d.to_string()), rest(&want));
+    }
+
+    #[test]
+    fn bad_bridge_names_change_nothing() {
+        let mut d: toml_edit::DocumentMut = BRIDGES.parse().unwrap();
+        for bad in ["", "  ", "a:b", "a\nb", &"x".repeat(65), "Club"] {
+            assert!(rename_bridge(&mut d, "bridge", "Club net", bad).is_err(), "{bad:?}");
+        }
+        assert!(rename_bridge(&mut d, "bridge", "nope", "x").unwrap_err().contains("no talkgroup bridge"));
+        assert!(rename_bridge(&mut d, "m17_bridge", "nope", "x").is_err());
+        assert_eq!(rename_bridge(&mut d, "bridge", "Club", "Club").unwrap(), "Club");
+        assert_eq!(d.to_string(), BRIDGES);
+    }
 
     const DOC: &str = r#"version = 1
 

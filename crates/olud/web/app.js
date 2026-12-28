@@ -700,7 +700,7 @@ function pageTalkgroups(main) {
     const isNew = !t;
     const state = t ? { tg: t.tg, dmr: t.dmr.map((r) => ({ system: r.system, ts: r.ts, tgid: r.tgid === t.tg ? null : r.tgid })), others: t.others.slice() } : { tg: '', dmr: [{ system: data.dmr_systems[0], ts: 2, tgid: null }], others: [] };
     const msg = h('div');
-    const name = h('input', { value: t ? t.name : '', size: 24, maxlength: 64, placeholder: 'e.g. Club net', disabled: isNew ? null : 'disabled' });
+    const name = h('input', { value: t ? t.name : '', size: 24, maxlength: 64, placeholder: 'e.g. Club net' });
     const tg = h('input', { type: 'number', min: 1, max: 16777215, value: state.tg, size: 9, placeholder: 'e.g. 31340' });
     const legs = h('div');
     function drawLegs() {
@@ -723,13 +723,15 @@ function pageTalkgroups(main) {
           ' ', c.label, taken ? h('span', { class: 'muted small' }, ` (in ${c.used_by})`) : null);
       })))) : h('p', { class: 'muted' }, 'No other modes are set up. Add a D-STAR link on the D-STAR page, or an AllStar/YSF/M17 system on the Config page.'));
     async function save() {
+      const n = name.value.trim();
+      if (!n) { replace(msg, h('div', { class: 'msg bad' }, 'Give the talkgroup a name.')); return; }
       const body = { tg: Number(tg.value), dmr: state.dmr.map((l) => ({ system: l.system, ts: l.ts, tgid: l.tgid })), others: state.others };
       replace(msg, h('p', { class: 'muted' }, 'Saving…'));
       try {
-        if (isNew) await api('POST', '/api/v1/talkgroups', { name: name.value.trim(), ...body });
-        else await api('PUT', `/api/v1/talkgroups/${encodeURIComponent(t.name)}`, body);
+        if (isNew) await api('POST', '/api/v1/talkgroups', { name: n, ...body });
+        else await api('PUT', `/api/v1/talkgroups/${encodeURIComponent(t.name)}`, n === t.name ? body : { ...body, rename_to: n });
         clear(form);
-        toast(`${isNew ? name.value.trim() : t.name}: saved and applied`, 'ok');
+        toast(isNew || n === t.name ? `${n}: saved and applied` : `${t.name} renamed to ${n}: saved and applied`, 'ok');
         await Promise.all([load(), loadTopology(), loadWarnings()]);
       } catch (e) { replace(msg, h('div', { class: 'msg bad' }, e.message)); }
     }
@@ -1914,19 +1916,21 @@ function pageWeather(main) {
     const found = h('div');
     const q = h('input', { placeholder: 'City, ST or ZIP code', size: 28, onkeydown: (e) => { if (e.key === 'Enter') search(); } });
     const dmr = () => ((S.topology && S.topology.systems) || []).filter((x) => x.family === 'dmr' && x.name !== name && !['weather', 'echo'].includes(x.mode));
+    // The slot choice for a new bridge that means both.
+    const BOTH = 0;
     // The DMR bridges with a member on this talkgroup.
     const carriers = (tg) => ((S.topology && S.topology.bridges) || []).filter((b) => b.kind === 'bridge' && b.members.some((m) => Number(m.split(':')[2]) === Number(tg)));
     function carriedBy(a) {
       const bs = carriers(a.tg);
       if (bs.length) return h('span', {}, bs.map((b) => b.name).join(', '), h('div', { class: 'muted small' }, bs[0].members.filter((m) => memberSystem(m) !== name).join(', ')));
       if (!a.tg) return h('span', { class: 'muted' }, 'set a talkgroup');
-      if (!a.also) a.also = dmr().filter((x) => x.mode === 'master').map((x) => ({ system: x.name, ts: Number(a.ts) || 1 }));
+      if (!a.also) a.also = dmr().filter((x) => x.mode === 'master').map((x) => ({ system: x.name, ts: BOTH }));
       return h('div', {}, h('span', { class: 'muted' }, 'New bridge, heard on:'),
         dmr().map((x) => {
           const cur = a.also.find((y) => y.system === x.name);
           return h('div', { class: 'row' },
-            h('label', {}, h('input', { type: 'checkbox', checked: !!cur, onchange: (e) => { a.also = a.also.filter((y) => y.system !== x.name); if (e.target.checked) a.also.push({ system: x.name, ts: Number(a.ts) || 1 }); draw(); } }), ' ', x.name),
-            cur ? h('select', { onchange: (e) => { cur.ts = Number(e.target.value); } }, [1, 2].map((t) => h('option', { value: t, selected: cur.ts === t ? 'selected' : null }, 'TS' + t))) : null);
+            h('label', {}, h('input', { type: 'checkbox', checked: !!cur, onchange: (e) => { a.also = a.also.filter((y) => y.system !== x.name); if (e.target.checked) a.also.push({ system: x.name, ts: x.mode === 'master' ? BOTH : Number(a.ts) || 1 }); draw(); } }), ' ', x.name),
+            cur ? h('select', { onchange: (e) => { cur.ts = Number(e.target.value); } }, [BOTH, 1, 2].map((t) => h('option', { value: t, selected: cur.ts === t ? 'selected' : null }, t === BOTH ? 'TS1 + TS2' : 'TS' + t))) : null);
         }));
     }
     function draw() {
@@ -1960,7 +1964,7 @@ function pageWeather(main) {
       } catch (e) { replace(found, h('div', { class: 'msg bad' }, e.message)); }
     }
     async function save() {
-      const body = { areas: areas.map((a) => ({ name: a.name.trim(), zones: String(a.zones).split(/[\s,]+/).filter(Boolean), tg: Number(a.tg), ts: Number(a.ts), also: carriers(a.tg).length ? [] : (a.also || []), calls: a.calls })) };
+      const body = { areas: areas.map((a) => ({ name: a.name.trim(), zones: String(a.zones).split(/[\s,]+/).filter(Boolean), tg: Number(a.tg), ts: Number(a.ts), also: carriers(a.tg).length ? [] : (a.also || []).flatMap((x) => (x.ts === BOTH ? [1, 2] : [x.ts]).map((ts) => ({ system: x.system, ts }))), calls: a.calls })) };
       if (body.areas.some((a) => !a.tg)) { replace(msg, h('div', { class: 'msg bad' }, 'Every area needs a talkgroup.')); return; }
       if (body.areas.some((a) => a.calls.some((c) => !c.exten))) { replace(msg, h('div', { class: 'msg bad' }, 'Every number to call needs a number.')); return; }
       if (!confirm(`Save the areas of ${name}? The configuration is saved; only what changes restarts.`)) return;
@@ -2109,7 +2113,7 @@ function pageRouting(main) {
     }
     let item;
     try { item = await get(`/config/items/${b.kind}/${encodeURIComponent(b.name)}`); } catch (e) { fail(e); return; }
-    editBridge(b.kind, b.name, item, head);
+    editBridge(b.kind, b.name, item, head, true);
   }
 
   function systemOptions(kind, selected) {
@@ -2157,8 +2161,9 @@ function pageRouting(main) {
     return out;
   }
 
-  function editBridge(kind, name, item, head) {
+  function editBridge(kind, name, item, head, exists) {
     const isDmr = kind === 'bridge';
+    const nameIn = h('input', { value: name, size: 28, maxlength: 64 });
     const rows = h('tbody');
     const msg = h('div');
     const state = isDmr ? (item.rule || []).map((r) => ({ ...r })) : (item.members || []).slice();
@@ -2193,6 +2198,9 @@ function pageRouting(main) {
     async function save() {
       const body = { ...item };
       delete body.name;
+      const n = exists ? nameIn.value.trim() : name;
+      if (!n) { replace(msg, h('div', { class: 'msg bad' }, 'Give the bridge a name.')); return; }
+      if (n !== name) body.rename_to = n;
       if (isDmr) body.rule = state; else body.members = state;
       if (kind === 'cross_bridge') {
         const p = xcProblems(state);
@@ -2202,7 +2210,10 @@ function pageRouting(main) {
         const r = await api('PUT', `/api/v1/config/items/${kind}/${encodeURIComponent(name)}`, body);
         replace(msg, report(r, 'Saved and applied.'));
         await Promise.all([loadTopology(), loadWarnings()]);
-        sel = { kind, name }; draw();
+        sel = { kind, name: n }; draw();
+        // Shown again under its new name, so that a second save finds it.
+        const b = n !== name && S.topology.bridges.find((x) => x.kind === kind && x.name === n);
+        if (b) { await showBridge(b); add(side, report(r, `${name} renamed to ${n}.`)); }
       } catch (e) { replace(msg, h('div', { class: 'msg bad' }, e.message)); }
     }
     async function del() {
@@ -2217,6 +2228,7 @@ function pageRouting(main) {
     draw2();
     const cols = isDmr ? ['System', 'Slot', 'Talkgroup', 'Active', 'Timer', 'Timeout (s)', ''] : ['System', kind === 'cross_bridge' ? 'Module / TS:TG' : 'Module / room', ''];
     replace(side, head,
+      exists ? h('div', { class: 'row' }, h('label', { class: 'inline' }, 'Name ', nameIn)) : null,
       h('div', { class: 'scroll' }, h('table', { class: 'edit' }, h('thead', {}, h('tr', {}, cols.map((c) => h('th', {}, c)))), rows)),
       h('div', { class: 'row' }, h('button', { onclick: addRow }, '+ Member'), h('span', { class: 'spacer' }), h('button', { class: 'danger', onclick: del }, 'Delete bridge'), h('button', { class: 'primary', onclick: save }, 'Save and apply')),
       h('p', { class: 'muted' }, 'Saving writes the configuration file (a backup is kept); only what changes restarts.'),

@@ -32,8 +32,8 @@ already configured, the UI opens the normal login page.
 |---|---|---|
 | **Dashboard** | who is talking now, recent calls, each network with its hotspots and repeaters, warnings | — |
 | **Systems** | every system: mode, state, peers or linked stations, dropped packets | enable or disable (operator) |
-| **Routing** | the bridges between systems, as a graph (a list on phones); a route test | add and edit DMR, same-mode and cross-mode bridges (admin) |
-| **Talkgroups** | each talkgroup with every mode on it | create a talkgroup and choose which masters, slots and other modes carry it (admin) |
+| **Routing** | the bridges between systems, as a graph (a list on phones); a route test | add, edit, rename and remove DMR, same-mode and cross-mode bridges (admin) |
+| **Talkgroups** | each talkgroup with every mode on it | create or rename a talkgroup and choose which masters, slots and other modes carry it (admin) |
 | **D-STAR** | reflector links and their modules | search the public reflector lists; add, move, rename and remove links (admin) |
 | **Reflectors** | built-in M17, YSF, NXDN, P25 and D-STAR reflectors, with connected stations and how to connect | add, change, start and stop, remove (admin) |
 | **AllStar** | AllStar nodes and hubs: registration, linked nodes, nodes kept linked | connect and disconnect nodes, keep a node linked (operator); add, edit, rename and remove nodes, set the node password (admin). See `docs/allstar-hub.md` |

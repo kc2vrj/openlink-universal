@@ -376,6 +376,20 @@ impl Store {
         Ok(a)
     }
 
+    /// A bridge was renamed: the announcements read into it follow.
+    pub fn rename_bridge(&self, old: &str, new: &str) -> Result<(), String> {
+        let mut g = self.inner.lock().expect("announcements");
+        let mut any = false;
+        for b in g.items.iter_mut().flat_map(|a| a.bridges.iter_mut()).filter(|b| *b == old) {
+            *b = new.to_string();
+            any = true;
+        }
+        if any {
+            Self::save(&g)?;
+        }
+        Ok(())
+    }
+
     pub fn delete(&self, id: &str) -> Result<Announcement, String> {
         let mut g = self.inner.lock().expect("announcements");
         let i = g.items.iter().position(|x| x.id == id).ok_or_else(|| format!("no announcement {id}"))?;

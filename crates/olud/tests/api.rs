@@ -912,11 +912,14 @@ timer_type = "NONE"
     let auth = Auth::load(&dir.join("users.toml"), 12).unwrap();
     auth.add_user("op", Role::Operator, "operator password").unwrap();
     auth.add_user("viewer", Role::Readonly, "readonly password").unwrap();
+    auth.add_user("admin", Role::Admin, "admin password").unwrap();
     drop(auth);
     let h = olud::run(&path).await.unwrap();
     let api = h.api_addr.unwrap();
     let (op, _) = login(api, "op", "operator password").await;
     let (viewer, _) = login(api, "viewer", "readonly password").await;
+    let admin = bearer(&login(api, "admin", "admin password").await.0);
+    let admin = [("Authorization", admin.as_str())];
     let op = [("Authorization", bearer(&op))];
     let op: Vec<(&str, &str)> = op.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let viewer = [("Authorization", bearer(&viewer))];
@@ -950,7 +953,15 @@ timer_type = "NONE"
     assert_eq!(r.status, 200, "{}", r.body);
     assert!(r.body["next_ms"].is_null());
     // Kept on disk.
+    // Its talkgroup is renamed: the announcement follows, in the file too.
+    let mut b = http(api, "GET", "/api/v1/config/items/bridge/NET", &admin, None).await.body;
+    b["rename_to"] = json!("Evening net");
+    let r = http(api, "PUT", "/api/v1/config/items/bridge/NET", &admin, Some(b)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = http(api, "GET", "/api/v1/announcements", &viewer, None).await;
+    assert_eq!((&r.body["bridges"], &r.body["items"][0]["bridges"]), (&json!(["Evening net"]), &json!(["Evening net"])));
     let kept = std::fs::read_to_string(dir.join("data/announcements.json")).unwrap();
+    assert!(kept.contains("Evening net") && !kept.contains("\"NET\""), "{kept}");
     assert!(kept.contains("Net reminder") && kept.contains("\"enabled\": false"));
     // No encoder here: nothing speaks.
     assert_eq!(http(api, "POST", &format!("/api/v1/announcements/{id}/play"), &op, None).await.status, 409);
@@ -1115,6 +1126,34 @@ async fn talkgroups_join_any_mode() {
     // The running router has the bridge and the cross bridge.
     let topo = http(api, "GET", "/api/v1/topology", &viewer, None).await.body;
     assert!(topo["bridges"].as_array().unwrap().iter().any(|b| b["kind"] == "cross_bridge" && b["members"].as_array().unwrap().iter().any(|m| m == "NODE:1999")), "{topo}");
+    // A new name, in the same change as the rest; the cross bridge follows.
+    let r = http(api, "PUT", "/api/v1/talkgroups/Club%20net", &admin, Some(json!({ "tg": 3100, "dmr": [{ "system": "M1", "ts": 2 }], "others": ["NODE:1999"], "rename_to": "Sunday net" }))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let t = http(api, "GET", "/api/v1/talkgroups", &viewer, None).await.body["talkgroups"].clone();
+    assert_eq!((t.as_array().unwrap().len(), &t[0]["name"], &t[0]["cross_bridge"], &t[0]["others"]), (1, &json!("Sunday net"), &json!("Sunday-net-XC"), &json!(["NODE:1999"])));
+    // The cross bridge alone, through config/items: only it restarts.
+    let x = "/api/v1/config/items/cross_bridge/Sunday-net-XC";
+    let mut b = http(api, "GET", x, &admin, None).await.body;
+    b["rename_to"] = json!("Node Link");
+    assert_eq!(http(api, "PUT", x, &viewer, Some(b.clone())).await.status, 403);
+    let r = http(api, "PUT", x, &admin, Some(b.clone())).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body["live"], true, "{}", r.body);
+    assert!(r.body["restarted"].as_array().unwrap().iter().all(|s| s.as_str().unwrap().contains("xc:")), "{}", r.body);
+    assert_eq!(http(api, "GET", x, &admin, None).await.status, 404);
+    let t = http(api, "GET", "/api/v1/talkgroups", &viewer, None).await.body["talkgroups"].clone();
+    assert_eq!((&t[0]["cross_bridge"], &t[0]["others"]), (&json!("Node Link"), &json!(["NODE:1999"])));
+    // Refused, with nothing changed: a colon, no text, a name that is gone, a system.
+    let renamed = "/api/v1/config/items/cross_bridge/Node%20Link";
+    b["rename_to"] = json!("a:b");
+    assert_eq!(http(api, "PUT", renamed, &admin, Some(b.clone())).await.status, 422);
+    b["rename_to"] = json!(5);
+    assert_eq!(http(api, "PUT", renamed, &admin, Some(b.clone())).await.status, 400);
+    b["rename_to"] = json!("Other");
+    assert_eq!(http(api, "PUT", x, &admin, Some(b)).await.status, 422);
+    assert_eq!(http(api, "PUT", "/api/v1/config/items/system/M1", &admin, Some(json!({ "rename_to": "M9" }))).await.status, 400);
+    let r = http(api, "PUT", "/api/v1/talkgroups/Sunday%20net", &admin, Some(json!({ "tg": 3100, "dmr": [{ "system": "M1", "ts": 2 }], "others": ["NODE:1999"], "rename_to": "Club net" }))).await;
+    assert_eq!(r.status, 200, "{}", r.body);
     // Change: only M1, AllStar off; the cross bridge goes.
     let r = http(api, "PUT", "/api/v1/talkgroups/Club%20net", &admin, Some(json!({ "tg": 3100, "dmr": [{ "system": "M1", "ts": 2 }], "others": [] }))).await;
     assert_eq!(r.status, 200, "{}", r.body);
