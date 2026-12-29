@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The web pages catch up on calls missed while disconnected, notice a connection that died (after sleep
+  or a network change), and ask every 5 s where live updates are blocked. No reload is needed.
 - DMR calls show how strongly the repeater or hotspot received them, in dBm, where it measures that:
   live on the dashboard, then the call's average (`rssi_dbm` in the API, `call_signal` events).
 - Added an MCP server at `/mcp`, off by default: talkgroups, reflectors, connected stations and radio settings to look up,

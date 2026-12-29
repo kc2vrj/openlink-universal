@@ -199,15 +199,18 @@ function connect() {
   if (S.ws) return;
   const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/v1/events';
   const ws = new WebSocket(url);
-  S.ws = ws;
-  ws.onopen = () => { const back = S.wsRetry > 1000 || S.wsDropped; S.wsUp = true; S.wsRetry = 1000; S.wsDropped = false; $('conn').className = 'dot live'; $('conn').title = 'live updates on'; if (back) checkSession(); };
+  S.ws = ws; S.wsAt = Date.now();
+  ws.onopen = () => { if (S.ws !== ws) return; S.wsAt = Date.now(); const back = S.wsRetry > 1000 || S.wsDropped; S.wsUp = true; S.wsRetry = 1000; S.wsDropped = false; $('conn').className = 'dot live'; $('conn').title = 'live updates on'; if (back) checkSession(); catchUp(); };
   ws.onclose = () => {
+    if (S.ws !== ws) return;
     S.ws = null; S.wsUp = false; S.wsDropped = true;
     $('conn').className = 'dot down'; $('conn').title = 'live updates off: reconnecting';
     if (S.me) setTimeout(connect, S.wsRetry);
     S.wsRetry = Math.min(S.wsRetry * 2, 30000);
   };
   ws.onmessage = (m) => {
+    if (S.ws !== ws) return;
+    S.wsAt = Date.now();
     let e;
     try { e = JSON.parse(m.data); } catch (_) { return; }
     switch (e.kind) {
@@ -231,6 +234,31 @@ function connect() {
     }
   };
 }
+/// The calls and states as they are now: whatever came while there was no connection.
+function catchUp() { return loadCore().then(refresh).catch(() => {}); }
+/// A connection can die without the browser saying so (a phone or laptop that slept, a changed
+/// network). The server is seldom silent for long, so silence means starting over.
+function reconnectIfSilent(ms) {
+  if (!S.me || !S.ws || Date.now() - S.wsAt < ms) return;
+  const old = S.ws;
+  S.ws = null; S.wsUp = false; S.wsDropped = true; S.wsRetry = 1000;
+  old.close();
+  connect();
+}
+setInterval(() => {
+  if (!S.me || document.hidden) return;
+  reconnectIfSilent(30000);
+  // Without live updates (reconnecting, or a network that blocks them), ask.
+  if (!S.wsUp) catchUp();
+}, 5000);
+function awake() {
+  if (!S.me || document.hidden) return;
+  if (!S.ws) { S.wsRetry = 1000; connect(); }
+  reconnectIfSilent(5000);
+}
+document.addEventListener('visibilitychange', awake);
+window.addEventListener('pageshow', awake);
+window.addEventListener('online', awake);
 function refresh() { if (S.page && S.page.update) S.page.update(); }
 // ----- MCP guide: for anyone, what the MCP server is and how to use it -----
 function pageMcpGuide(main) {
@@ -400,8 +428,8 @@ const MENU = [
   '', 'routing',
   ['Networks', ['systems', 'allstar', 'echolink', 'dstar', 'reflectors', 'openbridge', 'ipsc']],
   ['Services', ['talkgroups', 'announcements', 'weather']],
-  'mcp-guide',
   ['Admin', ['host', 'codecs', 'logs', 'config', 'users', 'mcp', 'audit', 'keys']],
+  'mcp-guide', // At the right end of the bar (app.css).
 ];
 
 const canSee = (p) => (guest() ? !!p[4] : can(p[2]));

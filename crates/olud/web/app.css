@@ -35,6 +35,7 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 nav { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; }
 nav a, nav .menu-btn { color: var(--muted); padding: 6px 10px; border-radius: 6px; white-space: nowrap; }
 nav .menu-btn { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; font: inherit; cursor: pointer; }
+nav > a[href="#/mcp-guide"] { order: 1; margin-left: auto; }
 nav a:hover, nav .menu-btn:hover, nav .menu-btn[aria-expanded="true"] { background: var(--panel2); color: var(--text); text-decoration: none; }
 nav a.on, nav .menu-btn.on { background: var(--panel2); color: var(--text); font-weight: 600; }
 .menu { position: relative; }
