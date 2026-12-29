@@ -3,8 +3,8 @@
 
 Run after changing a node: python3 packaging/node-red/make_flow.py
 The flow reads its settings from Node-RED's environment (see docs/integrations.md):
-OLU_URL, OLU_TOKEN (readonly), OLU_CONTROL_TOKEN (operator, only for the enable/disable
-injects) and OLU_EVENTS_URL (ws://.../api/v1/events?token=...).
+OLU_URL, OLU_TOKEN (readonly, also sent for the events), OLU_CONTROL_TOKEN (operator, only for the
+enable/disable injects) and OLU_EVENTS_URL (ws://.../api/v1/events).
 """
 import json
 import os
@@ -73,7 +73,7 @@ return msg;""", 670, 140, [["dbg2"]])
 debug("dbg2", "on air", 850, 140)
 
 # 3. Live events: calls as they start and end.
-nodes.append({"id": "olu.wscfg", "type": "websocket-client", "path": "${OLU_EVENTS_URL}", "tls": "", "wholemsg": "false", "hb": "30", "subprotocol": "", "headers": []})
+nodes.append({"id": "olu.wscfg", "type": "websocket-client", "path": "${OLU_EVENTS_URL}", "tls": "", "wholemsg": "false", "hb": "30", "subprotocol": "", "headers": [{"keyType": "other", "keyValue": "Authorization", "valueType": "env", "valueValue": "Bearer ${OLU_TOKEN}"}]})
 node("ws", "websocket in", "olud events", 140, 220, [["ev"]], server="", client="olu.wscfg")
 fn("ev", "calls", """const e = JSON.parse(msg.payload);
 if (e.kind !== "call_start" && e.kind !== "call_end") return null;

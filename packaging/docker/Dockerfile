@@ -2,14 +2,14 @@
 #   docker build -f packaging/docker/Dockerfile -t olu .
 # See packaging/docker/README.md for running it.
 
-FROM rust:1.85-slim-bookworm AS build
+FROM rust:1.88-slim-bookworm@sha256:38bc5a86d998772d4aec2348656ed21438d20fcdce2795b56ca434cf21430d89 AS build
 ARG CARGO_BUILD_JOBS=2
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked -p olud -p olu-tui \
  && strip target/release/olud target/release/olu-tui
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 # Codec2 for M17 (loaded at run time); the tcd provider is the operator's own build, mounted in
 # and named in [codecs] tcd_library (OLU ships none of it).
 RUN apt-get update \

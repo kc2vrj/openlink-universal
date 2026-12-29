@@ -83,6 +83,46 @@ pub fn stamp(unix_ms: u128) -> String {
     format!("{y:04}{m:02}{d:02}T{:02}{:02}{:02}{:03}Z", rem / 3600, rem / 60 % 60, rem % 60, unix_ms % 1000)
 }
 
+/// A secret typed on a page, to be saved together with the configuration change that names its
+/// file. Every secret gets a file of its own, so the saved configuration and its backups keep
+/// naming the secret they were made with: replacing the configuration file is the one step that
+/// switches from the old secret to the new.
+pub struct NewSecret {
+    path: PathBuf,
+    value: String,
+}
+
+/// What the files of secrets typed on the pages start and end with.
+const SECRET_KINDS: [(&str, &str); 4] = [("allstar-", ".pass"), ("echolink-", ".pass"), ("ipsc-", ".key"), ("openbridge-", ".pass")];
+
+impl NewSecret {
+    /// `kind` is one of `SECRET_KINDS` without its dash; `system` the system the secret is for.
+    pub fn new(dir: &Path, kind: &str, system: &str, value: String) -> NewSecret {
+        let ext = SECRET_KINDS.iter().find(|(k, _)| k.trim_end_matches('-') == kind).map_or(".pass", |(_, e)| e);
+        let system: String = system.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+        let file = format!("{kind}-{system}.{}-{:08x}{ext}", stamp(crate::status::now_ms()), rand::random::<u32>());
+        NewSecret { path: dir.join(file), value }
+    }
+
+    pub fn path(&self) -> String {
+        self.path.display().to_string()
+    }
+}
+
+/// Whether `name` is a file `NewSecret` made (`openbridge-NAME.20261229T153000000Z-0123abcd.pass`).
+/// Files named by hand or by earlier versions (`openbridge-NAME.pass`) are not.
+fn is_new_secret_file(name: &str) -> bool {
+    let Some((kind, ext)) = SECRET_KINDS.iter().find(|(k, e)| name.starts_with(k) && name.ends_with(e)) else { return false };
+    let Some((system, tag)) = name[kind.len()..name.len() - ext.len()].rsplit_once('.') else { return false };
+    let b = tag.as_bytes();
+    !system.is_empty()
+        && b.len() == 28
+        && b[8] == b'T'
+        && &b[18..20] == b"Z-"
+        && b[..8].iter().chain(&b[9..18]).all(u8::is_ascii_digit)
+        && b[20..].iter().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c))
+}
+
 /// What a configuration would change, and what it needs.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Report {
@@ -420,6 +460,14 @@ impl Daemon {
 
     /// Change the configuration text with `toml_edit` (comments and layout kept) and apply it.
     pub async fn edit(self: &Arc<Self>, f: impl FnOnce(&mut toml_edit::DocumentMut) -> std::result::Result<(), String> + Send + 'static) -> std::result::Result<Report, String> {
+        self.edit_with(None, f).await
+    }
+
+    /// `edit`, saving a secret whose file the change names. The secret is written first, under
+    /// the same lock and in the same task as the change, so a caller that goes away cannot
+    /// separate them. If the change is refused or fails, the configuration still names the
+    /// previous secret, which was not touched.
+    pub async fn edit_with(self: &Arc<Self>, secret: Option<NewSecret>, f: impl FnOnce(&mut toml_edit::DocumentMut) -> std::result::Result<(), String> + Send + 'static) -> std::result::Result<Report, String> {
         let d = self.clone();
         // Asked for with an MCP token: held to what is marked editable.
         let limited = crate::api::mcp::limited();
@@ -434,8 +482,54 @@ impl Daemon {
             } else {
                 crate::api::mcp::tidy(&mut doc);
             }
-            d.apply_now(&mut engine, &doc.to_string(), true).await
+            let Some(secret) = secret else {
+                return d.apply_now(&mut engine, &doc.to_string(), true).await;
+            };
+            blocking_io(|| write_atomic(&secret.path, secret.value.as_bytes(), true)).map_err(|e| format!("saving the password: {e:#}"))?;
+            let r = d.apply_now(&mut engine, &doc.to_string(), true).await;
+            if let Some(dir) = secret.path.parent() {
+                if let Err(e) = blocking_io(|| d.sweep_secrets(dir)) {
+                    tracing::warn!(error = %e, "old password files not cleaned up");
+                }
+            }
+            r
         }).await.unwrap_or_else(|e| Err(format!("editing failed: {e}")))
+    }
+
+    /// Remove the secret files `NewSecret` made in `dir` that nothing names any more: not the
+    /// running configuration, the file on disk, a backup, or a copy kept beside the file. If any
+    /// of those cannot be read, nothing is removed.
+    fn sweep_secrets(&self, dir: &Path) -> Result<()> {
+        let files: Vec<String> = std::fs::read_dir(dir)?
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| is_new_secret_file(n))
+            .collect();
+        if files.is_empty() {
+            return Ok(());
+        }
+        let mut texts = vec![self.cur.read().expect("config").text.clone().into_bytes()];
+        if let Some(path) = &self.path {
+            let name = path.file_name().ok_or_else(|| anyhow!("{}: not a file path", path.display()))?.to_string_lossy().into_owned();
+            let beside = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            for e in std::fs::read_dir(beside)? {
+                let e = e?;
+                if e.file_name().to_string_lossy().starts_with(&name) && e.path().is_file() {
+                    texts.push(std::fs::read(e.path()).with_context(|| format!("reading {}", e.path().display()))?);
+                }
+            }
+            if let Some(backups) = self.backup_dir() {
+                for b in self.backups() {
+                    let p = backups.join(&b.name);
+                    texts.push(std::fs::read(&p).with_context(|| format!("reading {}", p.display()))?);
+                }
+            }
+        }
+        for f in files {
+            if !texts.iter().any(|t| t.windows(f.len()).any(|w| w == f.as_bytes())) {
+                std::fs::remove_file(dir.join(&f)).with_context(|| format!("removing {f}"))?;
+            }
+        }
+        Ok(())
     }
 
 }
@@ -476,6 +570,109 @@ mod tests {
         let saved = Config::from_toml(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert!(saved.api.public_dashboard && saved.api.metrics_public);
         assert_eq!(daemon.backups().len(), 2);
+        daemon.stop().await;
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn secret_file_names() {
+        let s = NewSecret::new(Path::new("/d"), "ipsc", "a/../b", "k".into());
+        let name = s.path.file_name().unwrap().to_str().unwrap().to_string();
+        assert!(name.starts_with("ipsc-a____b.") && name.ends_with(".key"), "{name}");
+        assert_eq!(s.path.parent(), Some(Path::new("/d")));
+        assert!(is_new_secret_file(&name));
+        assert!(is_new_secret_file("openbridge-X.20261229T153000000Z-0123abcd.pass"));
+        for n in ["openbridge-X.pass", "openbridge-X.20261229T153000000Z-0123abcd.key", "openbridge-.20261229T153000000Z-0123abcd.pass", "openbridge-X.20261229T153000000Z-0123ABCD.pass", "users.toml", "ipsc-.key", "other-X.20261229T153000000Z-0123abcd.pass", "allstar-\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}.pass"] {
+            assert!(!is_new_secret_file(n), "{n}");
+        }
+    }
+
+    /// The password and the configuration that names it change together, also when the change
+    /// fails or its caller goes away; what a backup names is kept.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn secrets_change_with_the_configuration() {
+        let dir = std::env::temp_dir().join(format!("olu-secret-edit-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("olu.toml");
+        // What an earlier version kept: never touched.
+        let first = dir.join("openbridge-L.pass");
+        std::fs::write(&first, "first-secret").unwrap();
+        let text = format!(
+            "version = 1\n[api]\nenabled = false\nbackups = 2\n[[system]]\nname = \"L\"\nmode = \"openbridge\"\nlisten = \"127.0.0.1:0\"\ntarget = \"127.0.0.1:9\"\nnetwork_id = 1\npassphrase_file = \"{}\"\n",
+            first.display()
+        );
+        std::fs::write(&path, &text).unwrap();
+        let daemon = Daemon::new(Config::from_toml(&text).unwrap(), text, Some(path.clone()), Default::default()).unwrap();
+        daemon.start_engine().await.unwrap();
+        let made = || {
+            let mut v: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| is_new_secret_file(n)).collect();
+            v.sort();
+            v
+        };
+        let named = || {
+            let d: toml_edit::DocumentMut = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+            PathBuf::from(d["system"].as_array_of_tables().unwrap().get(0).unwrap()["passphrase_file"].as_str().unwrap())
+        };
+        let set = |value: &str, listen: &'static str| {
+            let s = NewSecret::new(&dir, "openbridge", "L", value.into());
+            let p = s.path();
+            let d = daemon.clone();
+            async move {
+                d.edit_with(Some(s), move |doc| {
+                    let t = doc["system"].as_array_of_tables_mut().unwrap().get_mut(0).unwrap();
+                    t["passphrase_file"] = toml_edit::value(p);
+                    t["listen"] = toml_edit::value(listen);
+                    Ok(())
+                })
+                .await
+            }
+        };
+
+        // Refused before anything is written.
+        let s = NewSecret::new(&dir, "openbridge", "L", "refused".into());
+        daemon.edit_with(Some(s), |_| Err("no".into())).await.unwrap_err();
+        assert!(made().is_empty());
+
+        // Starting fails (the port is taken): the file names the old secret, the new one is gone.
+        let taken = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr: &'static str = Box::leak(taken.local_addr().unwrap().to_string().into_boxed_str());
+        let e = set("not-applied", addr).await.unwrap_err();
+        assert!(e.contains("previous configuration restored"), "{e}");
+        assert_eq!(named(), first);
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "first-secret");
+        assert!(made().is_empty(), "{:?}", made());
+
+        // Applied.
+        set("second", "127.0.0.1:0").await.unwrap();
+        let second = named();
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "second");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&second).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+
+        // The caller goes away at once: still both or neither.
+        let task = tokio::spawn(set("third", "127.0.0.1:0"));
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        task.abort();
+        let _ = task.await;
+        drop(daemon.engine.lock().await);
+        let now = named();
+        assert!(["second", "third"].contains(&std::fs::read_to_string(&now).unwrap().as_str()));
+        assert_eq!(daemon.cur.read().unwrap().text, std::fs::read_to_string(&path).unwrap());
+
+        // Two backups are kept, and with them the secrets they name; older ones are removed.
+        for v in ["4", "5", "6", "7"] {
+            set(v, "127.0.0.1:0").await.unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(named()).unwrap(), "7");
+        assert_eq!(made().len(), 3, "{:?}", made());
+        for b in daemon.backups() {
+            let c = daemon.backup_text(&b.name).unwrap();
+            assert!(made().iter().any(|f| c.contains(f.as_str())), "{} names a secret that is gone", b.name);
+        }
+        assert!(first.exists());
         daemon.stop().await;
         std::fs::remove_dir_all(dir).unwrap();
     }

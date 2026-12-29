@@ -10,3 +10,6 @@ description = "P25 Phase 1 reflector network records, reflector and client for O
 [dependencies]
 olu-core.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

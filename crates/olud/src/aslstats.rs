@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
-const URL: &str = "http://stats.allstarlink.org/uhandler";
+const URL: &str = "https://stats.allstarlink.org/uhandler";
 /// Between full reports.
 const EVERY: Duration = Duration::from_secs(60);
 /// How often the hub's state is looked at.
@@ -140,7 +140,7 @@ mod tests {
         let u = link_report("41001", 1_797_000_000, 7, &links, Duration::from_secs(20), &talk, now);
         assert_eq!(
             u,
-            format!("http://stats.allstarlink.org/uhandler?node=41001&time=1797000000&seqno=7&nodes=T41002,C2000&apprptvers={}&apprptuptime=20&totalkerchunks=0&totalkeyups=1&totaltxtime=3&timeouts=0&totalexecdcommands=0&keyed=0&keytime=7", env!("CARGO_PKG_VERSION"))
+            format!("https://stats.allstarlink.org/uhandler?node=41001&time=1797000000&seqno=7&nodes=T41002,C2000&apprptvers={}&apprptuptime=20&totalkerchunks=0&totalkeyups=1&totaltxtime=3&timeouts=0&totalexecdcommands=0&keyed=0&keytime=7", env!("CARGO_PKG_VERSION"))
         );
     }
 
@@ -159,7 +159,7 @@ mod tests {
         assert!(talk.observe(true, t0 + Duration::from_secs(1)));
         assert!(!talk.observe(true, t0 + Duration::from_secs(2)));
         let u = key_report("41001", 5, 2, &talk, t0 + Duration::from_secs(4));
-        assert_eq!(u, "http://stats.allstarlink.org/uhandler?node=41001&time=5&seqno=2&keyed=1&keytime=3");
+        assert_eq!(u, "https://stats.allstarlink.org/uhandler?node=41001&time=5&seqno=2&keyed=1&keytime=3");
         assert!(talk.observe(false, t0 + Duration::from_secs(6)));
         assert_eq!((talk.keyups, talk.tx_secs(t0 + Duration::from_secs(9))), (1, 5));
     }

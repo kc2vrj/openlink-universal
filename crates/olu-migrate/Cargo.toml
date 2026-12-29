@@ -11,3 +11,6 @@ description = "Import HBLink3 hblink.cfg and rules.py into OpenLink Universal co
 olu-config.workspace = true
 olu-router.workspace = true
 thiserror.workspace = true
+
+[lints]
+workspace = true

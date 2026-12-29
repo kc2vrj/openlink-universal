@@ -55,9 +55,16 @@ already configured, the UI opens the normal login page.
 
 Node passwords (AllStar), the EchoLink password, OpenBridge passphrases and IPSC keys typed on their
 pages are never written to `olu.toml` and never shown again. They go to their own files (mode 0600) in
-`global.data_dir`, or beside the configuration file without one, named `allstar-NAME.pass`,
-`echolink-NAME.pass`, `openbridge-NAME.pass` and `ipsc-NAME.key`, and the configuration refers to them
+`global.data_dir`, or beside the configuration file without one, and the configuration refers to them
 with `passphrase_file`.
+
+Each new password gets a file of its own, such as
+`openbridge-NAME.20261229T153000000Z-1a2b3c4d.pass` (`allstar-`, `echolink-`, `openbridge-` and
+`ipsc-…key`). It is saved together with the configuration that names it: if the change is refused or
+fails, or olud stops halfway, the configuration still names the previous password. A configuration
+backup keeps the passwords it was made with. When a password is next typed on a page, files that
+neither the configuration, a backup, nor a copy beside it (`olu.toml*`) names any more are removed.
+Files with other names, also those of earlier versions (`openbridge-NAME.pass`), are left alone.
 
 ## Reflectors and Weather
 

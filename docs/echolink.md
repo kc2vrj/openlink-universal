@@ -11,7 +11,7 @@ AllStar systems in that bridge.
    (a link) or `-R` (a repeater), or is a conference name between asterisks, `*NAME*`. The
    directory servers refuse a node that is not validated, and the node does not become reachable.
 2. Give the node its EchoLink password. The simplest way: type it on the EchoLink page. The server
-   keeps it in `echolink-<NAME>.pass` (mode 0600) in `global.data_dir` (or beside the
+   keeps it in `echolink-<NAME>.<time>-<id>.pass` (mode 0600) in `global.data_dir` (or beside the
    configuration), never in `olu.toml`, and never shows it again. Or keep it in a file yourself
    and name it with `passphrase_file` (`passphrase` and `passphrase_env` also work).
 3. Add the system, on the EchoLink page (**+ New EchoLink node**) or in `olu.toml`:

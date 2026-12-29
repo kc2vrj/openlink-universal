@@ -9,7 +9,7 @@
 
 use crate::analysis;
 use crate::auth::{LoginError, Principal, Role};
-use crate::control::Daemon;
+use crate::control::{Daemon, NewSecret};
 use crate::httpguard::{HttpGuard, Https};
 use anyhow::{Context, Result};
 use axum::body::{Body, Bytes};
@@ -46,7 +46,7 @@ async fn password_slot() -> R<tokio::sync::SemaphorePermit<'static>> {
 /// The running HTTP(S) server.
 pub struct Server {
     pub addr: SocketAddr,
-    handle: axum_server::Handle,
+    handle: axum_server::Handle<SocketAddr>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -78,7 +78,7 @@ pub async fn serve(daemon: St, cfg: &olu_config::Api) -> Result<Server> {
             #[allow(deprecated)]
             let _ = rustls::crypto::ring::default_provider().install_default();
             let rc = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await.with_context(|| format!("API: loading TLS certificate {cert} and key {key}"))?;
-            let mut srv = axum_server::from_tcp_rustls(listener, rc).handle(h).map(|a| crate::httpguard::LimitAcceptor::new(a.handshake_timeout(Duration::from_secs(10)), proxies));
+            let mut srv = axum_server::from_tcp_rustls(listener, rc)?.handle(h).map(|a| crate::httpguard::LimitAcceptor::new(a.handshake_timeout(Duration::from_secs(10)), proxies));
             limits(srv.http_builder());
             tokio::spawn(async move {
                 if let Err(e) = srv.serve(app).await {
@@ -87,7 +87,7 @@ pub async fn serve(daemon: St, cfg: &olu_config::Api) -> Result<Server> {
             })
         }
         _ => {
-            let mut srv = axum_server::from_tcp(listener).handle(h).map(|a| crate::httpguard::LimitAcceptor::new(a, proxies));
+            let mut srv = axum_server::from_tcp(listener)?.handle(h).map(|a| crate::httpguard::LimitAcceptor::new(a, proxies));
             limits(srv.http_builder());
             tokio::spawn(async move {
                 if let Err(e) = srv.serve(app).await {
@@ -109,6 +109,7 @@ fn limits(b: &mut hyper_util::server::conn::auto::Builder<hyper_util::rt::TokioE
 /// Paths served (kept in step with `router` and checked against the OpenAPI description).
 pub const PATHS: &[&str] = &[
     "/api/v1/health",
+    "/api/v1/ready",
     "/api/v1/openapi.json",
     "/api/v1/public",
     "/api/v1/auth/login",
@@ -185,6 +186,7 @@ pub fn router(d: St, _tls: bool) -> Router {
     let guard = Arc::new(crate::httpguard::HttpGuard::new(&d.api_at_start));
     Router::new()
         .route("/api/v1/health", get(health))
+        .route("/api/v1/ready", get(ready))
         .route("/api/v1/openapi.json", get(openapi))
         .route("/api/v1/public", get(public))
         .route("/api/v1/auth/login", post(login))
@@ -394,6 +396,24 @@ fn audit_result<T>(r: &std::result::Result<T, String>) -> &str {
 
 async fn health() -> Json<Value> {
     Json(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }))
+}
+
+/// Whether every enabled system runs and is up: 200, or 503 naming (to those who may see systems)
+/// which are not. `health` only says that olud answers.
+async fn ready(State(d): State<St>, h: HeaderMap) -> Response {
+    let (enabled, down) = {
+        let c = d.cur.read().expect("config");
+        let st = d.status.read().expect("status lock");
+        let on: Vec<&str> = c.cfg.systems.iter().filter(|s| s.enabled).map(|s| s.name.as_str()).collect();
+        let down: Vec<String> = on.iter().filter(|n| !st.systems.get(**n).is_some_and(|s| crate::metrics::is_up(&s.state))).map(|n| n.to_string()).collect();
+        (on.len(), down)
+    };
+    let mut v = json!({ "ready": down.is_empty(), "enabled": enabled, "up": enabled - down.len() });
+    if viewer(&d, &h).is_ok() {
+        v["down"] = json!(down);
+    }
+    let code = if down.is_empty() { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    (code, Json(v)).into_response()
 }
 
 async fn openapi() -> Response {
@@ -739,14 +759,16 @@ async fn route_test(State(d): State<St>, h: HeaderMap, Json(q): Json<analysis::R
 
 #[derive(Deserialize)]
 struct EventsQ {
+    /// Accepted by earlier versions; now refused with an explanation.
     #[serde(default)]
-    token: Option<String>,
+    token: Option<serde::de::IgnoredAny>,
 }
 
-async fn events(State(d): State<St>, Extension(g): Extension<Arc<HttpGuard>>, ConnectInfo(ci): ConnectInfo<SocketAddr>, Extension(Https(tls)): Extension<Https>, mut h: HeaderMap, Query(q): Query<EventsQ>, ws: WebSocketUpgrade) -> R<Response> {
-    // Browsers cannot set headers on a WebSocket: the cookie (same origin only) or ?token=.
-    if let Some(t) = q.token {
-        h.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {t}")).map_err(|_| err(StatusCode::BAD_REQUEST, "bad token"))?);
+async fn events(State(d): State<St>, Extension(g): Extension<Arc<HttpGuard>>, ConnectInfo(ci): ConnectInfo<SocketAddr>, Extension(Https(tls)): Extension<Https>, h: HeaderMap, Query(q): Query<EventsQ>, ws: WebSocketUpgrade) -> R<Response> {
+    // Browsers send the cookie (same origin only), other clients a header. An address ends up in
+    // logs, so a token in one is refused even when it is valid.
+    if q.token.is_some() {
+        return Err(err(StatusCode::BAD_REQUEST, "a token in the address is not accepted, as addresses are logged: send the header Authorization: Bearer TOKEN"));
     }
     if let Some(origin) = h.get(header::ORIGIN) {
         let scheme = if tls { "https" } else { "http" };
@@ -1179,12 +1201,9 @@ async fn allstar_add(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): Connect
         return Err(err(StatusCode::UNPROCESSABLE_ENTITY, format!("UDP port {port} is in use on this host; give another")));
     }
     let mut q = q;
-    let undo = store_hub_password(&d, &name, &mut q.a)?;
+    let secret = new_hub_password(&d, &name, &mut q.a)?;
     let n = name.clone();
-    let r = d.edit(move |doc| crate::reflectors::put_allstar(doc, &n, &q.a, true)).await;
-    if r.is_err() {
-        undo_hub_password(undo);
-    }
+    let r = d.edit_with(secret, move |doc| crate::reflectors::put_allstar(doc, &n, &q.a, true)).await;
     d.audit.record(&p.name, &client(&ci), "add AllStar node", &name, r.is_ok(), audit_result(&r));
     r.map(|rep| Json(json!(rep))).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))
 }
@@ -1198,23 +1217,19 @@ struct HubLink {
     keep: bool,
 }
 
-/// A hub password typed on the page: written to `allstar-<NAME>.pass` (mode 0600) in the data
-/// folder (or beside the configuration), and the hub pointed at that file. Returns how to undo
-/// it if the configuration is then refused.
-/// A password file written, and what it held before (to put back).
-type PwUndo = Option<(std::path::PathBuf, Option<Vec<u8>>)>;
-
-fn store_hub_password(d: &St, name: &str, a: &mut crate::reflectors::Allstar) -> std::result::Result<PwUndo, ApiError> {
+/// A hub password typed on the page: to be kept in a file in the data folder (or beside the
+/// configuration), and the hub pointed at that file.
+fn new_hub_password(d: &St, name: &str, a: &mut crate::reflectors::Allstar) -> std::result::Result<Option<NewSecret>, ApiError> {
     let Some(hub) = a.hub.as_mut() else { return Ok(None) };
     let Some(pw) = hub.password.take().filter(|p| !p.is_empty()) else { return Ok(None) };
-    let (file, undo) = store_secret(d, &format!("allstar-{name}.pass"), &pw)?;
-    hub.password_file = Some(file);
-    Ok(undo)
+    let secret = new_secret(d, "allstar", name, pw)?;
+    hub.password_file = Some(secret.path());
+    Ok(Some(secret))
 }
 
-/// A secret typed on a page: written (mode 0600) as `file_name` in the data folder (or beside
-/// the configuration). Returns the file's path, and how to undo the write.
-fn store_secret(d: &St, file_name: &str, secret: &str) -> std::result::Result<(String, PwUndo), ApiError> {
+/// A secret typed on a page, for a file (mode 0600) in the data folder (or beside the
+/// configuration). `Daemon::edit_with` writes it, with the change that names it.
+fn new_secret(d: &St, kind: &str, name: &str, secret: String) -> std::result::Result<NewSecret, ApiError> {
     if secret.len() > 128 || secret.chars().any(char::is_control) {
         return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "the password must be one line of at most 128 characters"));
     }
@@ -1222,22 +1237,7 @@ fn store_secret(d: &St, file_name: &str, secret: &str) -> std::result::Result<(S
     let Some(dir) = dir else {
         return Err(err(StatusCode::CONFLICT, "no folder to keep the password in: set global.data_dir"));
     };
-    let file = dir.join(file_name);
-    let old = std::fs::read(&file).ok();
-    crate::control::write_atomic(&file, secret.as_bytes(), true).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, format!("saving the password: {e}")))?;
-    Ok((file.display().to_string(), Some((file, old))))
-}
-
-fn undo_hub_password(u: PwUndo) {
-    match u {
-        Some((f, Some(old))) => {
-            let _ = crate::control::write_atomic(&f, &old, true);
-        }
-        Some((f, None)) => {
-            let _ = std::fs::remove_file(f);
-        }
-        None => {}
-    }
+    Ok(NewSecret::new(&dir, kind, name, secret))
 }
 
 fn hub_link_ok(l: &str) -> bool {
@@ -1346,16 +1346,16 @@ struct NewIpsc {
     o: crate::ipsc::Ipsc,
 }
 
-/// The key typed on the page, kept in a file; how to undo that.
-fn store_ipsc_key(d: &St, name: &str, o: &mut crate::ipsc::Ipsc) -> std::result::Result<PwUndo, ApiError> {
+/// The key typed on the page, to be kept in a file.
+fn new_ipsc_key(d: &St, name: &str, o: &mut crate::ipsc::Ipsc) -> std::result::Result<Option<NewSecret>, ApiError> {
     o.check().map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))?;
     let Some(k) = o.key.take().filter(|k| !k.is_empty()) else { return Ok(None) };
     if o.no_key {
         return Ok(None);
     }
-    let (file, undo) = store_secret(d, &format!("ipsc-{name}.key"), &k)?;
-    o.key_file = Some(file);
-    Ok(undo)
+    let secret = new_secret(d, "ipsc", name, k)?;
+    o.key_file = Some(secret.path());
+    Ok(Some(secret))
 }
 
 async fn ipsc_add(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Json(mut q): Json<NewIpsc>) -> R {
@@ -1371,12 +1371,9 @@ async fn ipsc_add(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInf
     if !udp_free(port) {
         return Err(err(StatusCode::UNPROCESSABLE_ENTITY, format!("UDP port {port} is in use on this host; give another")));
     }
-    let undo = store_ipsc_key(&d, &name, &mut q.o)?;
+    let secret = new_ipsc_key(&d, &name, &mut q.o)?;
     let n = name.clone();
-    let r = d.edit(move |doc| crate::ipsc::put(doc, &n, &q.o, true)).await;
-    if r.is_err() {
-        undo_hub_password(undo);
-    }
+    let r = d.edit_with(secret, move |doc| crate::ipsc::put(doc, &n, &q.o, true)).await;
     d.audit.record(&p.name, &client(&ci), "add IPSC", &name, r.is_ok(), audit_result(&r));
     r.map(|rep| Json(json!(rep))).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))
 }
@@ -1389,12 +1386,9 @@ async fn ipsc_put(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInf
             return Err(err(StatusCode::UNPROCESSABLE_ENTITY, format!("UDP port {port} is in use on this host")));
         }
     }
-    let undo = store_ipsc_key(&d, &name, &mut o)?;
+    let secret = new_ipsc_key(&d, &name, &mut o)?;
     let n = name.clone();
-    let r = d.edit(move |doc| crate::ipsc::put(doc, &n, &o, false)).await;
-    if r.is_err() {
-        undo_hub_password(undo);
-    }
+    let r = d.edit_with(secret, move |doc| crate::ipsc::put(doc, &n, &o, false)).await;
     d.audit.record(&p.name, &client(&ci), "change IPSC", &name, r.is_ok(), audit_result(&r));
     r.map(|rep| Json(json!(rep))).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))
 }
@@ -1447,12 +1441,12 @@ struct NewObp {
     o: crate::openbridge::Openbridge,
 }
 
-/// The passphrase typed on the page, kept in a file; how to undo that.
-fn store_obp_secret(d: &St, name: &str, o: &mut crate::openbridge::Openbridge) -> std::result::Result<PwUndo, ApiError> {
+/// The passphrase typed on the page, to be kept in a file.
+fn new_obp_secret(d: &St, name: &str, o: &mut crate::openbridge::Openbridge) -> std::result::Result<Option<NewSecret>, ApiError> {
     let Some(pw) = o.passphrase.take().filter(|p| !p.is_empty()) else { return Ok(None) };
-    let (file, undo) = store_secret(d, &format!("openbridge-{name}.pass"), &pw)?;
-    o.passphrase_file = Some(file);
-    Ok(undo)
+    let secret = new_secret(d, "openbridge", name, pw)?;
+    o.passphrase_file = Some(secret.path());
+    Ok(Some(secret))
 }
 
 async fn obp_add(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo<SocketAddr>, Json(mut q): Json<NewObp>) -> R {
@@ -1468,12 +1462,9 @@ async fn obp_add(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo
     if !udp_free(port) {
         return Err(err(StatusCode::UNPROCESSABLE_ENTITY, format!("UDP port {port} is in use on this host; give another")));
     }
-    let undo = store_obp_secret(&d, &name, &mut q.o)?;
+    let secret = new_obp_secret(&d, &name, &mut q.o)?;
     let n = name.clone();
-    let r = d.edit(move |doc| crate::openbridge::put(doc, &n, &q.o, true)).await;
-    if r.is_err() {
-        undo_hub_password(undo);
-    }
+    let r = d.edit_with(secret, move |doc| crate::openbridge::put(doc, &n, &q.o, true)).await;
     d.audit.record(&p.name, &client(&ci), "add OpenBridge", &name, r.is_ok(), audit_result(&r));
     r.map(|rep| Json(json!(rep))).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))
 }
@@ -1486,12 +1477,9 @@ async fn obp_put(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): ConnectInfo
             return Err(err(StatusCode::UNPROCESSABLE_ENTITY, format!("UDP port {port} is in use on this host")));
         }
     }
-    let undo = store_obp_secret(&d, &name, &mut o)?;
+    let secret = new_obp_secret(&d, &name, &mut o)?;
     let n = name.clone();
-    let r = d.edit(move |doc| crate::openbridge::put(doc, &n, &o, false)).await;
-    if r.is_err() {
-        undo_hub_password(undo);
-    }
+    let r = d.edit_with(secret, move |doc| crate::openbridge::put(doc, &n, &o, false)).await;
     d.audit.record(&p.name, &client(&ci), "change OpenBridge", &name, r.is_ok(), audit_result(&r));
     r.map(|rep| Json(json!(rep))).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))
 }
@@ -1540,12 +1528,9 @@ async fn allstar_put(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): Connect
             return Err(err(StatusCode::UNPROCESSABLE_ENTITY, format!("UDP port {port} is in use on this host")));
         }
     }
-    let undo = store_hub_password(&d, &name, &mut a)?;
+    let secret = new_hub_password(&d, &name, &mut a)?;
     let n = name.clone();
-    let r = d.edit(move |doc| crate::reflectors::put_allstar(doc, &n, &a, false)).await;
-    if r.is_err() {
-        undo_hub_password(undo);
-    }
+    let r = d.edit_with(secret, move |doc| crate::reflectors::put_allstar(doc, &n, &a, false)).await;
     d.audit.record(&p.name, &client(&ci), "change AllStar node", &name, r.is_ok(), audit_result(&r));
     r.map(|rep| Json(json!(rep))).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))
 }
@@ -1597,12 +1582,12 @@ struct NewEcholink {
     e: crate::reflectors::Echolink,
 }
 
-/// A password typed on the page: written to `echolink-<NAME>.pass` and the system pointed at it.
-fn store_echolink_password(d: &St, name: &str, e: &mut crate::reflectors::Echolink) -> std::result::Result<PwUndo, ApiError> {
+/// A password typed on the page, to be kept in a file the system is pointed at.
+fn new_echolink_password(d: &St, name: &str, e: &mut crate::reflectors::Echolink) -> std::result::Result<Option<NewSecret>, ApiError> {
     let Some(pw) = e.password.take().filter(|p| !p.is_empty()) else { return Ok(None) };
-    let (file, undo) = store_secret(d, &format!("echolink-{name}.pass"), &pw)?;
-    e.password_file = Some(file);
-    Ok(undo)
+    let secret = new_secret(d, "echolink", name, pw)?;
+    e.password_file = Some(secret.path());
+    Ok(Some(secret))
 }
 
 /// Kept links must be nodes or conferences (`-L`, `-R`, `*NAME*`): a personal station cannot be kept,
@@ -1626,12 +1611,9 @@ async fn echolink_add(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): Connec
     }
     let mut e = q.e;
     el_links_ok(&e.links)?;
-    let undo = store_echolink_password(&d, &name, &mut e)?;
+    let secret = new_echolink_password(&d, &name, &mut e)?;
     let n = name.clone();
-    let r = d.edit(move |doc| crate::reflectors::put_echolink(doc, &n, &e, true)).await;
-    if r.is_err() {
-        undo_hub_password(undo);
-    }
+    let r = d.edit_with(secret, move |doc| crate::reflectors::put_echolink(doc, &n, &e, true)).await;
     d.audit.record(&p.name, &client(&ci), "add EchoLink node", &name, r.is_ok(), audit_result(&r));
     r.map(|rep| Json(json!(rep))).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))
 }
@@ -1642,12 +1624,9 @@ async fn echolink_put(State(d): State<St>, h: HeaderMap, ConnectInfo(ci): Connec
         return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "a name of letters, digits, - and _"));
     }
     el_links_ok(&e.links)?;
-    let undo = store_echolink_password(&d, &name, &mut e)?;
+    let secret = new_echolink_password(&d, &name, &mut e)?;
     let n = name.clone();
-    let r = d.edit(move |doc| crate::reflectors::put_echolink(doc, &n, &e, false)).await;
-    if r.is_err() {
-        undo_hub_password(undo);
-    }
+    let r = d.edit_with(secret, move |doc| crate::reflectors::put_echolink(doc, &n, &e, false)).await;
     d.audit.record(&p.name, &client(&ci), "change EchoLink node", &name, r.is_ok(), audit_result(&r));
     r.map(|rep| Json(json!(rep))).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e))
 }

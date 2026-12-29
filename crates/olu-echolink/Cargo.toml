@@ -8,3 +8,6 @@ description = "EchoLink packets, text and wildcard matching for OpenLink Univers
 
 [dependencies]
 flate2.workspace = true
+
+[lints]
+workspace = true

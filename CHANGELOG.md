@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Building needs Rust 1.88 (was 1.85).
+- **Changed:** `/api/v1/events` refuses a token in its address (`?token=`), as addresses end up in
+  logs. Send `Authorization: Bearer TOKEN`. The Node-RED flow does: import it again, and take the token
+  out of `OLU_EVENTS_URL`.
+- A password typed on a page is saved in one step with the configuration that names it, in a new
+  file each time. A change that fails or is interrupted leaves the previous password in use, and a
+  configuration backup keeps the passwords it was made with.
+- `GET /api/v1/ready` tells whether every enabled system is up (200 or 503).
+- AllStar status reports go over HTTPS.
+- Replaced dependencies with known soundness problems or no maintainer (`lru`, `paste`,
+  `rustls-pemfile`). CI fails on any such notice, checks weekly, and pins everything it downloads;
+  release files carry a signed statement of where they were built.
+- `docs/deployment.md` describes a full backup and restore.
 - The web pages catch up on calls missed while disconnected, notice a connection that died (after sleep
   or a network change), and ask every 5 s where live updates are blocked. No reload is needed.
 - DMR calls show how strongly the repeater or hotspot received them, in dBm, where it measures that:

@@ -10,7 +10,7 @@ reflector and one for a DMR net.
 
 1. Get a node number and its password from the AllStar portal. The simplest way: type the
    password in the hub's editor on the AllStar page (*Node password*). The server keeps it in
-   `allstar-<NAME>.pass` (mode 0600) in `global.data_dir` (or beside the configuration), never in
+   `allstar-<NAME>.<time>-<id>.pass` (mode 0600) in `global.data_dir` (or beside the configuration), never in
    `olu.toml`, and never shows it again. Or keep it yourself in a file only
    root can read, e.g. `/etc/olu/secrets/allstar-41001.pass` (mode 0600), and hand it to the
    service as a credential: in a drop-in for `olud.service`, add

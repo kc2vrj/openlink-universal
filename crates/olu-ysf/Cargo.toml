@@ -12,3 +12,6 @@ olu-core.workspace = true
 olu-codec.workspace = true
 thiserror.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

@@ -10,3 +10,6 @@ description = "NXDN reflector network packets, reflector and client for OpenLink
 [dependencies]
 olu-core.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

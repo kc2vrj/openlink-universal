@@ -95,7 +95,7 @@ own.
 | `passphrase`, `passphrase_file`, `passphrase_env` | both | (none) | The key: 1-40 hex digits. Without one the network is not authenticated |
 
 The web UI's IPSC page adds, edits and removes IPSC systems; a key typed there is kept in a file
-only olud can read (`ipsc-NAME.key` in `global.data_dir`).
+only olud can read (`ipsc-NAME.<time>-<id>.key` in `global.data_dir`).
 
 ## What is carried
 

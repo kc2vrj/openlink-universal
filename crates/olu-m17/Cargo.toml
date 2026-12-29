@@ -11,3 +11,6 @@ description = "M17 addressing, LSF, IP framing, reflector and client for OpenLin
 olu-core.workspace = true
 thiserror.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

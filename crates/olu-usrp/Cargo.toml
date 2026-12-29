@@ -11,3 +11,6 @@ description = "USRP (8 kHz PCM over UDP) endpoint for OpenLink Universal"
 olu-core.workspace = true
 olu-codec.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

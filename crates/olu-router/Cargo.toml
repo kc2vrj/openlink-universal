@@ -12,3 +12,6 @@ olu-core.workspace = true
 olu-dmr.workspace = true
 serde.workspace = true
 tracing.workspace = true
+
+[lints]
+workspace = true

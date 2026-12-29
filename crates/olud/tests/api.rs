@@ -54,6 +54,13 @@ async fn http(addr: SocketAddr, method: &str, path: &str, headers: &[(&str, &str
     Resp { status, headers: head.to_string(), body }
 }
 
+/// The one file kept for a secret typed on a page.
+fn secret_file(dir: &std::path::Path, start: &str, end: &str) -> std::path::PathBuf {
+    let v: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().is_some_and(|n| n.starts_with(start) && n.ends_with(end))).collect();
+    assert_eq!(v.len(), 1, "{v:?}");
+    v[0].clone()
+}
+
 fn bearer(t: &str) -> String {
     format!("Bearer {t}")
 }
@@ -149,6 +156,10 @@ async fn roles_config_users_tokens_audit_events() {
     assert_eq!(http(api, "POST", "/api/v1/auth/login", &[], Some(json!({ "user": "op", "password": "nope nope nope" }))).await.status, 401);
     assert_eq!(http(api, "GET", "/api/v1/health", &[], None).await.status, 200);
     assert_eq!(http(api, "GET", "/api/v1/public", &[], None).await.status, 404);
+    // Ready: every enabled system is up. Names only for those who may see them.
+    let r = http(api, "GET", "/api/v1/ready", &[], None).await;
+    assert_eq!((r.status, &r.body["ready"], r.body.get("down")), (200, &json!(true), None), "{}", r.body);
+    assert_eq!(r.body["up"], r.body["enabled"]);
 
     let (viewer, _) = login(api, "viewer", "readonly password").await;
     let (op, op_cookie) = login(api, "op", "operator password").await;
@@ -166,7 +177,22 @@ async fn roles_config_users_tokens_audit_events() {
     assert_eq!(r.body["destinations"][0]["target"], "B");
 
     // The event stream, as the operator.
-    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{api}/api/v1/events?token={op}")).await.unwrap();
+    let events = |query: String, token: Option<&str>| {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut r = format!("ws://{api}/api/v1/events{query}").into_client_request().unwrap();
+        if let Some(t) = token {
+            r.headers_mut().insert("Authorization", bearer(t).parse().unwrap());
+        }
+        tokio_tungstenite::connect_async(r)
+    };
+    // A token in the address is refused, also a valid one, and also beside a good header.
+    for t in [None, Some(op.as_str())] {
+        match events(format!("?token={op}"), t).await {
+            Err(tokio_tungstenite::tungstenite::Error::Http(r)) => assert_eq!(r.status(), 400),
+            r => panic!("{:?}", r.map(|_| ())),
+        }
+    }
+    let (mut ws, _) = events(String::new(), Some(&op)).await.unwrap();
     let hello: Value = serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
     assert_eq!(hello["kind"], "hello");
     assert_eq!(hello["data"]["role"], "operator");
@@ -758,6 +784,31 @@ timer_type = "NONE"
     assert_eq!(http(api, "GET", "/api/v1/weather/lookup?q=x", &a, None).await.status, 400);
     // The place search is unreachable here: reported as a gateway error.
     assert_eq!(http(api, "GET", "/api/v1/weather/lookup?q=Raleigh%2C%20NC", &a, None).await.status, 502);
+    h.stop().await;
+}
+
+/// Not ready while a link is down; which one is told only to those who may see the systems.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn not_ready_while_a_link_is_down() {
+    let dir = tmpdir("ready");
+    let path = dir.join("olu.toml");
+    let api_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let cfg = format!(
+        "version = 1\n[api]\nlisten = \"127.0.0.1:{api_port}\"\nusers_file = \"{}\"\n[[system]]\nname = \"UPLINK\"\nmode = \"peer\"\nlisten = \"127.0.0.1:0\"\nmaster = \"127.0.0.1:9\"\npassphrase = \"x\"\nradio_id = 312999\n[[system]]\nname = \"REF\"\nmode = \"ysf-reflector\"\nlisten = \"127.0.0.1:0\"\nreflector_name = \"Y\"\npoll_name = \"Y\"\n",
+        dir.join("users.toml").display()
+    );
+    std::fs::write(&path, cfg).unwrap();
+    let auth = Auth::load(&dir.join("users.toml"), 12).unwrap();
+    auth.add_user("viewer", Role::Readonly, "readonly password").unwrap();
+    drop(auth);
+    let h = olud::run(&path).await.unwrap();
+    let api = h.api_addr.unwrap();
+    let r = http(api, "GET", "/api/v1/ready", &[], None).await;
+    assert_eq!((r.status, r.body), (503, json!({ "ready": false, "enabled": 2, "up": 1 })));
+    let (viewer, _) = login(api, "viewer", "readonly password").await;
+    let r = http(api, "GET", "/api/v1/ready", &[("Authorization", &bearer(&viewer))], None).await;
+    assert_eq!((r.status, &r.body["down"]), (503, &json!(["UPLINK"])), "{}", r.body);
+    assert_eq!(http(api, "GET", "/api/v1/health", &[], None).await.status, 200);
     h.stop().await;
 }
 
@@ -1526,7 +1577,7 @@ async fn allstar_hub_password_and_keep_linked() {
     assert_eq!(r.status, 200, "{}", r.body);
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(!saved.contains("s3cret-node-pw"), "{saved}");
-    let file = data.join("allstar-HUBPW.pass");
+    let file = secret_file(&data, "allstar-HUBPW.", ".pass");
     assert!(saved.contains(&file.display().to_string()), "{saved}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "s3cret-node-pw");
     #[cfg(unix)]
@@ -1650,7 +1701,7 @@ async fn openbridge_api() {
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(saved.contains("mode = \"openbridge\"") && saved.contains("target = \"198.51.100.7:62040\"") && saved.contains("network_id = 123456740") && saved.contains(&format!(":{port}\"")), "{saved}");
     assert!(!saved.contains("obp-s3cret-key"), "{saved}");
-    assert_eq!(std::fs::read_to_string(data.join("openbridge-OBP-1.pass")).unwrap(), "obp-s3cret-key");
+    assert_eq!(std::fs::read_to_string(secret_file(&data, "openbridge-OBP-1.", ".pass")).unwrap(), "obp-s3cret-key");
     assert_eq!(http(api, "POST", "/api/v1/openbridge", &[("Authorization", &bearer(&root))], Some(new.clone())).await.status, 422, "a second one by the same name");
 
     // Listed with its settings and state, never the passphrase.
@@ -1664,7 +1715,7 @@ async fn openbridge_api() {
     let r = http(api, "PUT", "/api/v1/openbridge/OBP-1", &[("Authorization", &bearer(&root))], Some(json!({ "port": port, "target": "203.0.113.9:62041", "network_id": 3134001u32, "both_slots": true }))).await;
     assert_eq!(r.status, 200, "{}", r.body);
     let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("target = \"203.0.113.9:62041\"") && saved.contains("network_id = 3134001") && saved.contains("both_slots = true") && saved.contains("openbridge-OBP-1.pass"), "{saved}");
+    assert!(saved.contains("target = \"203.0.113.9:62041\"") && saved.contains("network_id = 3134001") && saved.contains("both_slots = true") && saved.contains(&secret_file(&data, "openbridge-OBP-1.", ".pass").display().to_string()), "{saved}");
     assert_eq!(http(api, "PUT", "/api/v1/openbridge/NOPE", &[("Authorization", &bearer(&root))], Some(json!({ "target": "203.0.113.9:62041", "network_id": 1 }))).await.status, 422);
 
     // Talkgroups it accepts: kept when left out, written to its own table, "" for any.
@@ -1746,11 +1797,11 @@ async fn ipsc_api() {
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(saved.contains("mode = \"ipsc-peer\"") && saved.contains("master = \"198.51.100.7:50000\"") && saved.contains("peer_id = 312999") && saved.contains(&format!(":{pport}\"")), "{saved}");
     assert!(!saved.contains("1A2B3C"), "{saved}");
-    assert_eq!(std::fs::read_to_string(data.join("ipsc-CB-1.key")).unwrap(), "1A2B3C");
+    assert_eq!(std::fs::read_to_string(secret_file(&data, "ipsc-CB-1.", ".key")).unwrap(), "1A2B3C");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(data.join("ipsc-CB-1.key")).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(secret_file(&data, "ipsc-CB-1.", ".key")).unwrap().permissions().mode() & 0o777, 0o600);
     }
     assert_eq!(http(api, "POST", "/api/v1/ipsc", &[("Authorization", &bearer(&root))], Some(peer.clone())).await.status, 422, "a second one by the same name");
 
@@ -1776,10 +1827,10 @@ async fn ipsc_api() {
     let r = http(api, "PUT", "/api/v1/ipsc/CB-1", &[("Authorization", &bearer(&root))], Some(json!({ "role": "peer", "port": pport, "master": "203.0.113.9:50000", "peer_id": 312999u32, "slots": "2" }))).await;
     assert_eq!(r.status, 200, "{}", r.body);
     let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("master = \"203.0.113.9:50000\"") && saved.contains("slots = \"2\"") && saved.contains("ipsc-CB-1.key"), "{saved}");
+    assert!(saved.contains("master = \"203.0.113.9:50000\"") && saved.contains("slots = \"2\"") && saved.contains(&secret_file(&data, "ipsc-CB-1.", ".key").display().to_string()), "{saved}");
     let r = http(api, "PUT", "/api/v1/ipsc/CB-1", &[("Authorization", &bearer(&root))], Some(json!({ "role": "peer", "master": "203.0.113.9:50000", "peer_id": 312999u32, "no_key": true }))).await;
     assert_eq!(r.status, 200, "{}", r.body);
-    assert!(!std::fs::read_to_string(&path).unwrap().contains("ipsc-CB-1.key"));
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("ipsc-CB-1."));
     assert_eq!(http(api, "PUT", "/api/v1/ipsc/IM-1", &[("Authorization", &bearer(&root))], Some(json!({ "role": "peer", "master": "203.0.113.9:50000", "peer_id": 1 }))).await.status, 422, "the role does not change");
     assert_eq!(http(api, "PUT", "/api/v1/ipsc/NOPE", &[("Authorization", &bearer(&root))], Some(json!({ "role": "peer", "master": "h:1", "peer_id": 1 }))).await.status, 422);
 
@@ -1881,7 +1932,7 @@ async fn echolink_settings_round_trip_without_the_password() {
     assert_eq!((&s["allow"], &s["deny"], &s["links"], &s["servers"], s["welcome"].as_str()), (&json!(["K1ABC"]), &json!(["W9XYZ"]), &json!(["N1ABC-L"]), &json!(["127.0.0.1:1"]), Some("hello")));
     let all = serde_json::to_string(&r.body).unwrap() + &r.headers;
     assert!(!all.contains("\"pw\"") && !all.contains("password\":\"") && !all.contains(&dir.display().to_string()), "{all}");
-    let pass = dir.join("echolink-EL.pass");
+    let pass = secret_file(&dir, "echolink-EL.", ".pass");
     assert_eq!(std::fs::read_to_string(&pass).unwrap(), "pw");
     {
         use std::os::unix::fs::PermissionsExt;
@@ -2002,7 +2053,7 @@ async fn kept_links_must_be_nodes_or_conferences() {
         assert_eq!(http(api, "POST", "/api/v1/echolink", &r, Some(body(bad))).await.status, 400);
     }
     assert_eq!(std::fs::read_to_string(dir.join("olu.toml")).unwrap(), before, "a refused create leaves the configuration alone");
-    assert!(!dir.join("echolink-EL4.pass").exists(), "and no password file");
+    assert!(!std::fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("echolink-EL4")), "and no password file");
     let ok = http(api, "POST", "/api/v1/echolink", &r, Some(body(json!(["N1ABC-L", "*TEST*"])))).await;
     assert_eq!(ok.status, 200, "{}", ok.body);
     let saved = std::fs::read_to_string(dir.join("olu.toml")).unwrap();
@@ -2196,7 +2247,7 @@ async fn mcp_reads_for_guests_and_edits_what_is_marked() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("# Kept.") && text.contains("target = \"192.0.2.44:62040\"") && text.contains("network_id = 3101") && text.contains("41003"), "{text}");
     assert!(!text.contains("typed-secret"));
-    assert_eq!(std::fs::read_to_string(dir.join("openbridge-OBP2.pass")).unwrap(), "typed-secret");
+    assert_eq!(std::fs::read_to_string(secret_file(&dir, "openbridge-OBP2.", ".pass")).unwrap(), "typed-secret");
 
     // Removing: with its places in bridges, but not out of a read-only one.
     assert_eq!(put(json!({ "marks": { "bridge/Club net": false } })).await.status, 200);

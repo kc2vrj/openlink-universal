@@ -124,9 +124,9 @@ service's environment:
 | Variable | Example |
 |---|---|
 | `OLU_URL` | `http://olu.example.net:8080` |
-| `OLU_TOKEN` | a readonly token |
+| `OLU_TOKEN` | a readonly token, also sent for the events |
 | `OLU_CONTROL_TOKEN` | an operator token (only for the enable/disable injects) |
-| `OLU_EVENTS_URL` | `ws://olu.example.net:8080/api/v1/events?token=olt_...` (readonly; `wss://` with TLS) |
+| `OLU_EVENTS_URL` | `ws://olu.example.net:8080/api/v1/events` (`wss://` with TLS) |
 
 The flow has four parts:
 
@@ -142,10 +142,13 @@ The flow has four parts:
    `PUT /api/v1/systems/{name}/enabled`. Change the name, or send
    `msg.payload = { system, enabled }` from your own nodes.
 
-A WebSocket client cannot always set headers, so `/api/v1/events` also accepts the token as
-`?token=`. A URL can end up in proxy logs, so use a readonly token there. olud closes the stream
-when the token is revoked. It refuses a browser connection from another site (the `Origin`
-header must match), which does not affect Node-RED.
+`/api/v1/events` takes the token in the header `Authorization: Bearer TOKEN`, as the rest of the API
+does. The flow sends it that way, which needs a Node-RED whose WebSocket client node has headers. A
+token in the address (`?token=`), as in the flow of 1.1.0-beta.1 and earlier, is refused with an
+explanation: addresses end up in proxy logs. Import the new flow, take the token out of
+`OLU_EVENTS_URL`, and replace a token that was used that way. olud closes the stream when the token is
+revoked. It refuses a browser connection from another site (the `Origin` header must match), which
+does not affect Node-RED.
 
 ## What has been tested
 
@@ -159,7 +162,8 @@ On 2026-12-09, against a running olud with D-STAR calls sent into it, on 127.0.0
 - **Node-RED** (latest image) ran the flow as shipped:
   - the polls stored the systems and on-air data;
   - the WebSocket delivered call start and end with the call's length;
-  - the injects disabled and re-enabled a system, recorded in olud's audit log under the token's name.
+  - the injects disabled and re-enabled a system, recorded in olud's audit log under the token's name;
+  - on 2026-12-29, Node-RED 5.0.12 opened the event stream with the token in the header.
 - **Home Assistant** itself was not run. The package's templates were rendered with Jinja2 (the
   engine Home Assistant uses) against olud's live answers, and the `rest_command` request was sent
   exactly as rendered. Both changed the system as intended, and a readonly token was refused.

@@ -35,6 +35,35 @@
     }
    }
   },
+  "/api/v1/ready": {
+   "get": {
+    "summary": "Whether every enabled system runs and is up: {ready, enabled, up}, and down (names) for those who may see systems",
+    "description": "Whether every enabled system runs and is up: {ready, enabled, up}, and down (names) for those who may see systems. 503 with the same body when one is not.",
+    "x-olu-role": "public",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/openapi.json": {
    "get": {
     "summary": "This document",
@@ -906,7 +935,7 @@
   "/api/v1/events": {
    "get": {
     "summary": "WebSocket",
-    "description": "WebSocket. Messages are JSON {seq, time_unix_ms, kind, data}; kind is hello, call_start, call_signal (a DMR call's strength, at most once a second), call_end, systems (on change, at most every 2 s), log, config, audit (admins only) or lagged. Browsers authenticate with the session cookie (same origin only); other clients with ?token= or a bearer header. Role: readonly.",
+    "description": "WebSocket. Messages are JSON {seq, time_unix_ms, kind, data}; kind is hello, call_start, call_signal (a DMR call's strength, at most once a second), call_end, systems (on change, at most every 2 s), log, config, audit (admins only) or lagged. Browsers authenticate with the session cookie (same origin only); other clients with a bearer header (a token in the address is refused). Role: readonly.",
     "x-olu-role": "readonly",
     "responses": {
      "200": {
@@ -930,17 +959,6 @@
       }
      }
     },
-    "parameters": [
-     {
-      "name": "token",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "type": "string"
-      },
-      "description": "Session or API token."
-     }
-    ],
     "security": [
      {
       "bearer": []

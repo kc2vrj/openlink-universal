@@ -51,6 +51,8 @@ protects against, what the protocols themselves cannot protect against, and how 
 - External transmission is off by default. Routes to RF or to external networks must be enabled
   explicitly.
 - Encrypted traffic (P25 ALGID ≠ 0x80, DMR privacy) is rejected and never decrypted.
+- Web requests olud makes use HTTPS, but for the XLX directory (`xlx_callhome.server_url`), whose
+  server offers none.
 - Secrets come from environment variables or `*_file` references. They are never logged and
   never committed.
 
@@ -92,7 +94,9 @@ known users, an `allow` list or a VPN removes this risk entirely.
   - Changing a user's password ends that user's sessions, and deleting a user ends them too.
   - Demoting a user takes effect at once.
 - API tokens (for Prometheus, Home Assistant and scripts) are shown once and stored as SHA-256
-  hashes.
+  hashes. They are taken from the `Authorization` header only. The one
+  exception is `/mcp/TOKEN`, for AI apps that cannot send a header: it takes MCP tokens only, which
+  reach nothing but the MCP tools. Prefer the header, and replace such a token if its address leaks.
 - The admin Keys page uses the optional `api.keys_file` setting. Choose a dedicated file in
   the daemon's writable state directory. Writes use mode 0600. The page sets file entries.
   Configure each integration separately and keep the key store out of shell and service

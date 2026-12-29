@@ -225,7 +225,14 @@
     "wholemsg": "false",
     "hb": "30",
     "subprotocol": "",
-    "headers": []
+    "headers": [
+      {
+        "keyType": "other",
+        "keyValue": "Authorization",
+        "valueType": "env",
+        "valueValue": "Bearer ${OLU_TOKEN}"
+      }
+    ]
   },
   {
     "id": "olu.ws",

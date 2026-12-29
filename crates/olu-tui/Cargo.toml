@@ -27,3 +27,6 @@ libc.workspace = true
 olud = { path = "../olud" }
 olu-config.workspace = true
 tokio.workspace = true
+
+[lints]
+workspace = true

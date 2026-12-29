@@ -24,6 +24,7 @@ def brief(method, role, summary, req, resp, params, description=None, **fields):
 # A parameter is a path parameter's name, (name, in, type, description), or the whole object.
 P = {
  "/api/v1/health": [("get", PUB, "Liveness and version.", None, obj, [])],
+ "/api/v1/ready": [("get", PUB, "Whether every enabled system runs and is up: {ready, enabled, up}, and down (names) for those who may see systems. 503 with the same body when one is not.", None, obj, [])],
  "/api/v1/openapi.json": [("get", PUB, "This document.", None, obj, [])],
  "/api/v1/public": [("get", PUB, "Public dashboard: system states (no addresses) and the last 50 calls. 404 unless api.public_dashboard is on or the caller is logged in.", None, obj, [])],
  "/api/v1/auth/login": [("post", PUB, "Log in. Returns a session token and sets the olu_session cookie (HttpOnly, SameSite=Strict). Failed logins are limited per address (429).", {"type": "object", "required": ["user", "password"], "properties": {"user": {"type": "string"}, "password": {"type": "string"}}}, {"type": "object", "properties": {"token": {"type": "string"}, "user": {"type": "string"}, "role": {"$ref": "#/components/schemas/Role"}, "expires_in_secs": {"type": "integer"}}}, [])],
@@ -45,7 +46,7 @@ P = {
  "/api/v1/logs": [("get", R, "Recent log lines (INFO and above kept, 2000 lines).", None, arr, [("since", "query", "integer", "Only lines after this seq."), ("level", "query", "string", "error, warn or info (default)."), ("limit", "query", "integer", "At most this many (default 500).")])],
  "/api/v1/warnings": [("get", R, "Bridge loops, missing codecs, members that carry nothing, an exposed API, systems in error, settings waiting for a restart.", None, arr, [])],
  "/api/v1/routes/test": [("post", R, "Where a call would go. Sends nothing. DMR uses the live rules; other modes their bridges.", {"type": "object", "required": ["system"], "properties": {"system": {"type": "string"}, "tg": {"type": "integer", "description": "DMR talkgroup."}, "slot": {"type": "integer", "enum": [1, 2]}, "room": {"type": "string", "description": "Module or room; empty for single-room systems."}}}, obj, [])],
- "/api/v1/events": [("get", R, "WebSocket. Messages are JSON {seq, time_unix_ms, kind, data}; kind is hello, call_start, call_signal (a DMR call's strength, at most once a second), call_end, systems (on change, at most every 2 s), log, config, audit (admins only) or lagged. Browsers authenticate with the session cookie (same origin only); other clients with ?token= or a bearer header.", None, obj, [("token", "query", "string", "Session or API token.")])],
+ "/api/v1/events": [("get", R, "WebSocket. Messages are JSON {seq, time_unix_ms, kind, data}; kind is hello, call_start, call_signal (a DMR call's strength, at most once a second), call_end, systems (on change, at most every 2 s), log, config, audit (admins only) or lagged. Browsers authenticate with the session cookie (same origin only); other clients with a bearer header (a token in the address is refused).", None, obj, [])],
  "/api/v1/config": [
    ("get", A, "The configuration file's text, path, and settings waiting for a restart.", None, obj, []),
    ("put", A, "Replace the configuration: checked, backed up, written atomically and applied; on failure the previous one is restored.", text, report, [])],

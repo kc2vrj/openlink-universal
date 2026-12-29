@@ -62,7 +62,7 @@ docker build -f packaging/docker/Dockerfile -t olu .
 docker compose -f packaging/docker/compose.yaml up -d
 ```
 
-**From source** (Rust 1.85 or later):
+**From source** (Rust 1.88 or later):
 
 ```sh
 cargo build --release -p olud -p olu-tui
@@ -190,8 +190,38 @@ Rolling back is putting the old binary back and restarting. Configuration change
 version adds are optional settings, so an older version reads a newer file as long as the new
 settings are not used.
 
-## 7. Keeping an eye on it
+## 7. Backup and restore
 
+A configuration backup (the Config page) holds `olu.toml` alone. To be able to rebuild a server, copy
+these, as root, to another machine:
+
+| What | Holds |
+|---|---|
+| `/etc/olu` | the configuration, its backups, and the passwords in `/etc/olu/secrets` |
+| `/var/lib/olu` (`global.data_dir`) | users, tokens, passwords typed on the pages, the key store, the XLX ownership hash, the audit log |
+| `/etc/systemd/system/olud.service` and `olud.service.d` | the unit, with its `LoadCredential=` lines |
+| the `tcd` vocoder library, if you built one | see `[codecs] tcd_library` |
+
+```sh
+sudo tar -C / --exclude='var/lib/*/radioid-*.csv' -czpf olu-backup.tgz etc/olu "$(readlink -f /var/lib/olu | cut -c2-)" etc/systemd/system/olud.service
+```
+
+The archive holds every password: keep it encrypted or where only you can read it.
+
+To restore, install the same version of olud (and `libcodec2` if `[codecs]` or a cross bridge uses it:
+`libcodec2-1.0` on Debian 12, `libcodec2-1.2` on Ubuntu 24.04), unpack the archive over `/`, and run
+`sudo olud check --config /etc/olu/olu.toml`. On a server with another address, change every `listen`
+that names the old one (`grep listen /etc/olu/olu.toml`): olud does not start while one cannot be bound. **Stop the old server first:** two servers
+with one login push each other off TGIF, BrandMeister, AllStar and EchoLink. To rehearse, start the copy
+in a container or VM without a network, and ask `/api/v1/health` and `/api/v1/ready`: only the links
+that go out should be down.
+
+## 8. Keeping an eye on it
+
+- `GET /api/v1/health` answers when olud does. `GET /api/v1/ready` answers 200 while every enabled
+  system is up, and 503 when one is not (with a login, or on a public dashboard, also which). Point
+  an uptime monitor at `ready`, and a supervisor that restarts olud at `health`: a partner's outage is
+  no reason to restart.
 - `systemctl status olud` and `journalctl -u olud`: the service has a watchdog and restarts olud if
   it stops answering.
 - The web UI dashboard; `olu-tui` over SSH.

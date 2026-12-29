@@ -36,7 +36,7 @@ protocol and interoperability tests, and `ROADMAP.md` tracks remaining work.
 
 ## Quick start
 
-Build from source (Rust 1.85 or later):
+Build from source (Rust 1.88 or later):
 
 ```sh
 cargo build --release -p olud -p olu-tui
